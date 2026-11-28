@@ -1,0 +1,11 @@
+Fictional discharge summary
+CareRelay pilot test data only
+
+Patient: Demo Patient 01
+Discharge date: November 28, 2026
+
+Medication: Take Examplemed 10 mg in the morning.
+Appointment: Follow-up appointment on December 3, 2026 at 10:30 AM.
+Precaution: Avoid heavy lifting until the follow-up visit.
+Warning sign: Seek emergency help if you have trouble breathing.
+Duty: Arrange transportation for the follow-up visit.

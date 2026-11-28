@@ -1,0 +1,206 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://care-relay.example/schemas/care-relay.schema.json",
+  "title": "CareRelay demo workspace",
+  "type": "object",
+  "required": ["plan", "draft", "versions", "participants", "discrepancies", "assessments", "handovers", "checkIns", "escalations", "audit", "reminders", "settings"],
+  "additionalProperties": false,
+  "properties": {
+    "plan": { "$ref": "#/$defs/CarePlan" },
+    "draft": {
+      "anyOf": [{ "$ref": "#/$defs/CarePlan" }, { "type": "null" }]
+    },
+    "versions": { "type": "array", "items": { "$ref": "#/$defs/CarePlan" } },
+    "participants": { "type": "array", "items": { "$ref": "#/$defs/Participant" } },
+    "discrepancies": { "type": "array", "items": { "$ref": "#/$defs/Discrepancy" } },
+    "assessments": { "type": "array", "items": { "$ref": "#/$defs/Assessment" } },
+    "handovers": { "type": "array", "items": { "$ref": "#/$defs/Handover" } },
+    "checkIns": { "type": "array", "items": { "$ref": "#/$defs/CheckIn" } },
+    "escalations": { "type": "array", "items": { "$ref": "#/$defs/EscalationItem" } },
+    "audit": { "type": "array", "items": { "$ref": "#/$defs/AuditLog" } },
+    "reminders": { "type": "array", "items": { "$ref": "#/$defs/Reminder" } },
+    "settings": { "$ref": "#/$defs/Settings" }
+  },
+  "$defs": {
+    "Role": { "enum": ["clinician", "patient", "caregiver1", "caregiver2"] },
+    "Language": { "enum": ["en", "ta", "hi", "hinglish"] },
+    "SourceRef": {
+      "type": "object",
+      "required": ["id", "label", "kind", "quote"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "label": { "type": "string" },
+        "kind": { "enum": ["discharge", "transcript", "clinician"] },
+        "quote": { "type": "string" },
+        "locator": { "type": "string" }
+      }
+    },
+    "CareItem": {
+      "type": "object",
+      "required": ["id", "kind", "title", "instruction", "sourceRefs"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "kind": { "enum": ["medication", "appointment", "precaution", "warning", "duty"] },
+        "title": { "type": "string" },
+        "instruction": { "type": "string" },
+        "detail": { "type": "string" },
+        "timing": { "type": "string" },
+        "dosage": { "type": "string" },
+        "date": { "type": "string" },
+        "keywords": { "type": "array", "items": { "type": "string" } },
+        "sourceRefs": { "type": "array", "items": { "$ref": "#/$defs/SourceRef" } },
+        "review": { "enum": ["missing", "uncertain"] },
+        "translations": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "en": { "type": "string" },
+            "ta": { "type": "string" },
+            "hi": { "type": "string" },
+            "hinglish": { "type": "string" }
+          }
+        }
+      }
+    },
+    "CarePlan": {
+      "type": "object",
+      "required": ["version", "status", "items", "sourceRefs"],
+      "additionalProperties": false,
+      "properties": {
+        "version": { "type": "integer", "minimum": 1 },
+        "status": { "enum": ["draft", "verified", "updated"] },
+        "items": { "type": "array", "items": { "$ref": "#/$defs/CareItem" } },
+        "sourceRefs": { "type": "array", "items": { "$ref": "#/$defs/SourceRef" } },
+        "approvedAt": { "type": "string", "format": "date-time" },
+        "approvedBy": { "const": "clinician" }
+      }
+    },
+    "Participant": {
+      "type": "object",
+      "required": ["id", "name", "role", "language", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/Role" },
+        "name": { "type": "string" },
+        "role": { "$ref": "#/$defs/Role" },
+        "language": { "$ref": "#/$defs/Language" },
+        "status": { "enum": ["pending", "needs-review", "understood"] }
+      }
+    },
+    "Discrepancy": {
+      "type": "object",
+      "required": ["id", "type", "title", "description", "sources", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "type": { "enum": ["source-conflict", "misunderstanding", "outdated", "duty-gap", "duty-overlap"] },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "sources": { "type": "array", "items": { "$ref": "#/$defs/SourceRef" } },
+        "status": { "enum": ["open", "resolved"] },
+        "participantId": { "$ref": "#/$defs/Role" },
+        "itemId": { "type": "string" }
+      }
+    },
+    "Assessment": {
+      "type": "object",
+      "required": ["id", "participantId", "itemId", "response", "status", "feedback", "version", "createdAt"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "participantId": { "$ref": "#/$defs/Role" },
+        "itemId": { "type": "string" },
+        "response": { "type": "string" },
+        "status": { "enum": ["understood", "incorrect", "incomplete", "uncertain"] },
+        "feedback": { "type": "string" },
+        "transcriptionConfidence": { "type": "number", "minimum": 0, "maximum": 1 },
+        "version": { "type": "integer", "minimum": 1 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "stale": { "type": "boolean" }
+      }
+    },
+    "Handover": {
+      "type": "object",
+      "required": ["id", "text", "itemId", "authorId", "assigneeId", "status", "createdAt"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "text": { "type": "string" },
+        "itemId": { "type": "string" },
+        "authorId": { "$ref": "#/$defs/Role" },
+        "assigneeId": { "enum": ["caregiver1", "caregiver2"] },
+        "status": { "enum": ["pending", "acknowledged"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "CheckIn": {
+      "type": "object",
+      "required": ["id", "text", "participantId", "createdAt"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "text": { "type": "string" },
+        "participantId": { "$ref": "#/$defs/Role" },
+        "warningItemId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "EscalationItem": {
+      "type": "object",
+      "required": ["id", "participantId", "question", "context", "status", "createdAt", "version"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "participantId": { "$ref": "#/$defs/Role" },
+        "question": { "type": "string" },
+        "context": { "type": "string" },
+        "itemId": { "type": "string" },
+        "urgent": { "type": "boolean" },
+        "status": { "enum": ["open", "resolved"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "response": { "type": "string" },
+        "version": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "AuditLog": {
+      "type": "object",
+      "required": ["id", "actorId", "action", "detail", "createdAt"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "actorId": { "$ref": "#/$defs/Role" },
+        "action": { "type": "string" },
+        "detail": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      }
+    },
+    "Reminder": {
+      "type": "object",
+      "required": ["id", "participantId", "itemId", "message", "version", "dismissed"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "participantId": { "$ref": "#/$defs/Role" },
+        "itemId": { "type": "string" },
+        "message": { "type": "string" },
+        "version": { "type": "integer", "minimum": 1 },
+        "dismissed": { "type": "boolean" },
+        "requiresReassessment": { "type": "boolean" }
+      }
+    },
+    "Settings": {
+      "type": "object",
+      "required": ["recordingConsent", "importConsent", "contextAwareness", "voiceProvider", "playbackSpeed"],
+      "additionalProperties": false,
+      "properties": {
+        "recordingConsent": { "type": "boolean" },
+        "importConsent": { "type": "boolean" },
+        "contextAwareness": { "type": "boolean" },
+        "voiceProvider": { "enum": ["browser", "flow", "wispr-api"] },
+        "playbackSpeed": { "enum": [0.8, 1] }
+      }
+    }
+  }
+}
