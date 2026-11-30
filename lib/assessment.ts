@@ -10,6 +10,7 @@ export interface AssessmentResult {
 
 const digitSets = ["०१२३४५६७८९", "௦௧௨௩௪௫௬௭௮௯", "٠١٢٣٤٥٦٧٨٩"];
 const numberWords: Array<[RegExp, string]> = [
+  [/ஐநூறு|ஐந்நூறு|ஐந்து\s*நூறு/giu, "500"],
   [/\bfive hundred\b|\bpaanch sau\b|\bpanch sau\b|पाँच सौ|पांच सौ|ஐந்நூறு|ஐநூறு|ஐந்து நூறு/giu, "500"],
   [/\btwo hundred(?: and)? fifty\b|\bdhai sau\b|ढाई सौ|இருநூற்று ஐம்பது/giu, "250"],
   [/\bone thousand\b|\bek hazaar\b|एक हज़ार|ஒரு ஆயிரம்/giu, "1000"],
@@ -27,14 +28,14 @@ function normalize(text: string) {
 }
 
 const timeAliases = {
-  morning: /\bmorning\b|\bsubah\b|\bsavera\b|सुबह|सवेरे|காலை/iu,
+  morning: /\bmorning\b|\bkaalai\b|\bkalai\b|\bsubah\b|\bsavera\b|सुबह|सवेरे|காலை/iu,
   afternoon: /\bafternoon\b|\bdopehar\b|\bdopahar\b|दोपहर|மதியம்|பிற்பகல்/iu,
   evening: /\bevening\b|\bshaam\b|\bsham\b|शाम|संध्या|மாலை/iu,
-  night: /\bnight\b|\braat\b|रात|இரவு/iu,
+  night: /\bnight\b|\braat\b|\braath?iri\b|रात|இரவு|ராத்திரி/iu,
   breakfast: /\bbreakfast\b|\bnashta\b|नाश्त|காலை உணவ/iu,
   dinner: /\bdinner\b|\brat ka khana\b|\braat ka khaana\b|रात का खाना|இரவு உணவ/iu,
-  before: /\bbefore\b|\bpehle\b|पहले|முன்/iu,
-  after: /\bafter\b|\bbaad\b|बाद|பின்|பிறகு|கழித்து/iu,
+  before: /\bbefore\b|\bmun(?:naadi)?\b|\bpehle\b|पहले|முன்/iu,
+  after: /\bafter\b|\b(?:apparam|appuram|piragu)\b|\bbaad\b|बाद|பின்|பிறகு|கழித்து|அப்புறம்/iu,
   once: /\bonce\b/iu,
   twice: /\btwice\b/iu,
 };
@@ -84,7 +85,8 @@ function dates(text: string): RecalledDate[] {
 }
 
 function clockTimes(text: string) {
-  return Array.from(text.matchAll(/\b(\d{1,2}):(\d{2})(?:\s*(am|pm|a\.m\.|p\.m\.))?(?!\d)|\b(\d{1,2})\s*(am|pm|a\.m\.|p\.m\.)(?![\p{L}\p{M}])/giu), (match) => {
+  const readable = text.replace(/(காலை|மாலை|இரவு|மதியம்)\s*(\d{1,2})\s*மணி/gu, (_, part, hour) => `${hour} ${part === "காலை" ? "am" : "pm"}`);
+  return Array.from(readable.matchAll(/\b(\d{1,2}):(\d{2})(?:\s*(am|pm|a\.m\.|p\.m\.))?(?!\d)|\b(\d{1,2})\s*(am|pm|a\.m\.|p\.m\.)(?![\p{L}\p{M}])/giu), (match) => {
     const hours = Number(match[1] ?? match[4]);
     const minutes = Number(match[2] ?? "00");
     const suffix = (match[3] ?? match[5] ?? "").replaceAll(".", "");
@@ -119,6 +121,7 @@ function pillCounts(text: string) {
 
 const medicineAliases: Record<string, RegExp> = {
   amoxicillin: /\bamox(?:i|y)?cill?in\b|अमॉक्सिसिलिन|अमोक्सिसिलिन|அமோக்சிசிலின்|அமோக்ஸிசிலின்/iu,
+  metformin: /\bmetformin\b|मेटफॉर्मिन|மெட்ஃ?பார்மின்|மெட்பார்மின்/iu,
 };
 
 function includesPhrase(text: string, phrase: string) {
@@ -165,7 +168,7 @@ export function assessResponse(item: CareItem, confirmedResponse: string, langua
       const dayParts = ["morning", "afternoon", "evening", "night", "breakfast", "dinner"];
       const conflicts = givenParts.some((part) => !expectedParts.includes(part) && dayParts.includes(part)
         && !((part === "morning" && expectedParts.includes("breakfast")) || (part === "evening" && expectedParts.includes("dinner"))));
-      const contradictoryFrequency = (givenParts.includes("once") && expectedParts.includes("twice"))
+      const contradictoryFrequency = (givenParts.includes("once") && (expectedParts.includes("twice") || (item.schedule?.dayparts?.length ?? 0) > 1))
         || (givenParts.includes("twice") && !expectedParts.includes("twice"))
         || (/\b(?:every other|alternate days?|once a week|only when|as needed)\b/iu.test(recall)
           && !/\b(?:every other|alternate days?|once a week|only when|as needed)\b/iu.test(approved));

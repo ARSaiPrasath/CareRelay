@@ -272,10 +272,14 @@ export function createCareActions(role: Role, commit: (update: Update) => boolea
     commit((current) => {
       const draft = workingDraft(current);
       const existing = draft.items.find((entry) => entry.id === item.id);
-      const canonicalChanged = existing && (["instruction", "timing", "dosage", "date"] as const)
+      const canonicalChanged = existing && (["kind", "instruction", "timing", "dosage", "date"] as const)
         .some((key) => item[key] !== existing[key]);
       const translationsUnchanged = JSON.stringify(existing?.translations) === JSON.stringify(item.translations);
-      const next = canonicalChanged && translationsUnchanged ? { ...item, translations: undefined } : item;
+      const next = {
+        ...item,
+        ...(canonicalChanged && translationsUnchanged ? { translations: undefined } : {}),
+        ...(canonicalChanged && JSON.stringify(item.schedule) === JSON.stringify(existing?.schedule) ? { schedule: undefined } : {}),
+      };
       const items = existing ? draft.items.map((entry) => entry.id === next.id ? next : entry) : [...draft.items, next];
       return log(setWorkingDraft(current, { ...draft, items }), role, "Draft instruction edited", item.title);
     });

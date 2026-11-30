@@ -2,23 +2,18 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Mic, Square } from "lucide-react";
-import { stopSpeech, voiceAdapters, type VoiceInputAdapter } from "@/lib/voice";
+import { useVoiceSession } from "@/lib/use-voice-session";
 import { useCareRelay } from "@/lib/store";
-import { planDictionary } from "@/lib/companion";
-import { activePlan, type Language } from "@/lib/domain";
+import type { Language } from "@/lib/domain";
 import { voiceCopy } from "@/lib/voice-copy";
+import { patientCopy } from "@/lib/patient-copy";
 import { VoiceOrb } from "./care-ui";
 import { Button } from "./ui/button";
 import { Textarea } from "./ui/textarea";
 
 interface Props {
-  id: string;
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  placeholder?: string;
-  enabled?: boolean;
-  dictationLanguage?: Language;
+  id: string; label: string; value: string; onChange: (value: string) => void;
+  placeholder?: string; enabled?: boolean; dictationLanguage?: Language;
   voiceFirst?: { textAction: string; micOff: string; startRequested?: boolean };
   onTranscript?: (value: string) => void;
 }
@@ -26,124 +21,82 @@ interface Props {
 export default function DictationField({ id, label, value, onChange, placeholder, enabled = true, dictationLanguage, voiceFirst, onTranscript }: Props) {
   const { state, role, setSetting } = useCareRelay();
   const provider = state.settings.voiceProvider;
-  const input = useRef<HTMLTextAreaElement>(null);
-  const flowReview = useRef(Boolean(voiceFirst?.startRequested && provider === "flow"));
-  const session = useRef<ReturnType<VoiceInputAdapter["start"]>>(undefined);
-  const [consent, setConsent] = useState(false);
-  const [phase, setPhase] = useState<"ready" | "listening" | "processing">("ready");
-  const [message, setMessage] = useState("");
-  const [showText, setShowText] = useState(Boolean(voiceFirst?.startRequested && provider === "flow"));
-  const [showConsent, setShowConsent] = useState(Boolean(voiceFirst?.startRequested));
-  const language = dictationLanguage ?? state.participants.find((participant) => participant.id === role)?.language ?? "en";
+  const language = dictationLanguage ?? state.participants.find(person => person.id === role)?.language ?? "en";
   const copy = voiceCopy[language];
-  const focusVoiceText = showText && Boolean(voiceFirst);
+  const text = patientCopy[language];
+  const input = useRef<HTMLTextAreaElement>(null);
+  const [showText, setShowText] = useState(!voiceFirst || provider === "flow");
+  const [apiReady, setApiReady] = useState(false);
+  const voice = useVoiceSession(language);
+  const { cancel } = voice;
+  const startRequested = voiceFirst?.startRequested;
+  const startLatest = useRef<() => void>(() => undefined);
 
+  useEffect(() => { if (!enabled) cancel(); }, [enabled, cancel]);
   useEffect(() => {
-    setPhase("ready");
-    setConsent(false);
-    setMessage("");
-    if (!enabled) {
-      session.current?.cancel();
-      setShowText(false);
-    }
-    return () => session.current?.cancel();
-  }, [enabled, role, provider, language]);
-
+    const request = new AbortController();
+    fetch("/api/voice", { signal: request.signal }).then(response => response.json()).then(data => setApiReady(data.available === true)).catch(() => undefined);
+    return () => request.abort();
+  }, []);
   useEffect(() => {
-    if (focusVoiceText) input.current?.focus();
-  }, [focusVoiceText]);
+    if (showText && provider === "flow") input.current?.focus();
+  }, [showText, provider]);
+  useEffect(() => {
+    if (enabled && startRequested) startLatest.current();
+  }, [enabled, startRequested]);
 
   function dictate() {
-    if (phase === "listening") {
-      session.current?.stop();
-      return;
-    }
-    if (provider === "flow") {
-      stopSpeech();
-      flowReview.current = true;
-      setShowText(true);
-      input.current?.focus();
-      if (!voiceFirst) setMessage(copy.flowHint);
-      return;
-    }
-    if (!consent) {
-      setShowConsent(true);
-      if (!voiceFirst) setMessage(copy.consentNeeded);
-      return;
-    }
-    const dictionary = state.settings.contextAwareness ? planDictionary(activePlan(state), state.participants.map((person) => person.name)) : null;
-    const terms = dictionary?.entries.map((term) => term.name) ?? [];
-    stopSpeech();
-    setMessage("");
-    setPhase("listening");
-    session.current = voiceAdapters[provider].start({
-      language,
-      dictionary: terms,
-      onInterim: () => undefined,
-      onProcessing: () => setPhase("processing"),
-      onFocus: () => input.current?.focus(),
-      onResult: ({ transcript, confidence }) => {
-        setPhase("ready");
+    if (!enabled) return;
+    if (voice.phase === "listening") { voice.stop(); return; }
+    voice.start({
+      onFocus() { setShowText(true); input.current?.focus(); },
+      onResult({ transcript }) {
         onChange(transcript);
-        setShowText(true);
-        setMessage(confidence !== undefined && confidence < 0.65 ? copy.lowConfidence : "");
         onTranscript?.(transcript);
-        input.current?.focus();
+        setShowText(!onTranscript);
       },
-      onError: (reason) => {
-        setPhase("ready");
-        setShowText(true);
-        setMessage({ empty: copy.silence, permission: copy.micDenied, unavailable: copy.unavailable,
-          service: provider === "wispr-api" ? copy.wisprService : copy.service }[reason]);
-        input.current?.focus();
-      },
+      onError() { setShowText(true); },
     });
   }
-
-  const micLabel = phase === "listening" ? copy.stop : phase === "processing" ? copy.phase[2] : provider === "flow" ? "Dictate with Flow" : copy.speak;
-  const consentControl = provider !== "flow" && <label className="checkbox-label">
-    <input type="checkbox" checked={consent} disabled={phase !== "ready"} onChange={(event) => setConsent(event.target.checked)} />{copy.listenPrivacy}
-  </label>;
-  const entry = <label className="field" htmlFor={id}><span>{label}</span>
-    <Textarea ref={input} id={id} value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} rows={3} maxLength={3000}
-      onPaste={(event) => {
-        if (provider !== "flow" || !flowReview.current || !onTranscript || value.trim()) return;
-        const text = event.clipboardData.getData("text/plain").trim();
-        if (!text || text.length > 3000) return;
-        event.preventDefault();
-        flowReview.current = false;
-        onTranscript(text);
-      }} />
-  </label>;
+  startLatest.current = dictate;
+  const micLabel = voice.phase === "listening" ? copy.stop : voice.phase === "processing" ? copy.phase[2]
+    : voice.phase === "permission" ? (language === "ta" ? "ஒலிவாங்கி அனுமதி…" : "Opening microphone…")
+    : provider === "flow" ? "Dictate with Flow" : text.tapToSpeak;
 
   return <div className="dictation-field">
-    {voiceFirst ? <>
-      <VoiceOrb label={micLabel} listening={phase === "listening"} disabled={phase === "processing"} onClick={dictate} />
-      {provider !== "flow" && <p className="mic-status" role="status">{phase === "ready" ? voiceFirst.micOff : copy.phase[phase === "listening" ? 1 : 2]}</p>}
-      {showConsent && consentControl && <div className="voice-consent">{consentControl}</div>}
-      {!showText && <Button type="button" variant="ghost" onClick={() => setShowText(true)}>{voiceFirst.textAction}</Button>}
-      {provider !== "flow" && phase === "ready" && <Button type="button" variant="ghost" onClick={() => {
-        setSetting("voiceProvider", "flow");
-        flowReview.current = true;
-        setShowText(true);
-        input.current?.focus();
-      }}>Use Wispr Flow instead</Button>}
-      {showText && <div className="text-left">{entry}</div>}
-      {showText && provider === "flow" && <>
-        <p className="dictation-message" role="status">{copy.flowHint}</p>
-        <details className="assessment-details text-left">
-          <summary>Find your Flow shortcut</summary>
-          <p>On Windows, the default push-to-talk shortcut is <kbd>Ctrl</kbd> + <kbd>Windows</kbd>. Hold your configured shortcut while speaking, then release to insert your words.</p>
-          <a className="text-button" href="https://docs.wisprflow.ai/articles/3152211871-setup-guide" target="_blank" rel="noreferrer">Wispr setup for desktop and mobile</a>
-        </details>
-      </>}
-    </> : <>
-      {entry}
-      <div className="dictation-controls">
-        <Button type="button" variant="outline" onClick={dictate} disabled={phase === "processing"}>{phase === "listening" ? <Square /> : <Mic />}{micLabel}</Button>
-        {consentControl}
-      </div>
-    </>}
-    {message && <p className="dictation-message" role="status">{message}</p>}
+    {voiceFirst ? <VoiceOrb label={micLabel} listening={voice.phase === "listening"} disabled={!enabled || voice.phase === "permission" || voice.phase === "processing"} onClick={dictate} />
+      : <Button type="button" variant="outline" disabled={!enabled || voice.phase === "permission" || voice.phase === "processing"} onClick={dictate}>{voice.phase === "listening" ? <Square /> : <Mic />}{micLabel}</Button>}
+    {voice.needsConsent && <div className="voice-consent">
+      <p>{copy.listenPrivacy}</p>
+      <Button type="button" onClick={voice.acceptConsent}><Mic />{language === "ta" ? "அனுமதித்து பேசுங்கள்" : "Allow and speak"}</Button>
+    </div>}
+    {(voice.message || provider === "flow") && <p className="dictation-message" role="status">{voice.message || copy.flowHint}</p>}
+    {voice.phase === "error" && <div className="care-actions">
+      <Button type="button" variant="outline" onClick={dictate}>{text.confirmRetry}</Button>
+      <Button type="button" variant="outline" onClick={() => { voice.reset(); setSetting("voiceProvider", "flow"); setShowText(true); }}>{language === "ta" ? "குடும்ப உதவி / Wispr Flow" : "Caregiver help / Wispr Flow"}</Button>
+    </div>}
+    {showText && <label className="field" htmlFor={id}><span>{label}</span>
+      <Textarea ref={input} id={id} value={value} disabled={!enabled} placeholder={placeholder} rows={3} maxLength={3000}
+        onChange={event => onChange(event.target.value)} onPaste={event => {
+          if (provider !== "flow" || !onTranscript || value.trim()) return;
+          const inserted = event.clipboardData.getData("text/plain").trim();
+          if (!inserted || inserted.length > 3000) return;
+          event.preventDefault(); onChange(inserted); onTranscript(inserted);
+        }} />
+    </label>}
+    {!showText && <Button type="button" variant="ghost" onClick={() => setShowText(true)}>{voiceFirst?.textAction ?? text.useText}</Button>}
+    {provider === "flow" && value.trim() && onTranscript && <Button type="button" onClick={() => onTranscript(value)}>{text.reviewQuestion}</Button>}
+    <details className="voice-options">
+      <summary>{language === "ta" ? "குடும்ப உதவி / குரல் அமைப்பு" : "Caregiver help / voice setup"}</summary>
+      <label className="field"><span>{language === "ta" ? "குரல் உள்ளீடு" : "Voice input"}</span>
+        <select value={provider} onChange={event => { voice.reset(); setSetting("voiceProvider", event.target.value as typeof provider); setShowText(event.target.value === "flow"); }}>
+          <option value="browser">{language === "ta" ? "உலாவி ஒலிவாங்கி" : "Browser microphone"}</option>
+          <option value="flow">Wispr Flow · {language === "ta" ? "நிறுவிய செயலி" : "installed app"}</option>
+          {apiReady && <option value="wispr-api">Wispr API · optional</option>}
+        </select>
+      </label>
+      {provider === "flow" && <p>{copy.flowHint}</p>}
+      {state.settings.recordingConsent && <Button type="button" variant="ghost" onClick={() => { voice.reset(); setSetting("recordingConsent", false); }}>{language === "ta" ? "ஒலிவாங்கி அனுமதியை நீக்கு" : "Revoke microphone consent"}</Button>}
+    </details>
   </div>;
 }

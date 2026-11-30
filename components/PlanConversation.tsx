@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { CalendarDays, Mic, Pill, Volume2 } from "lucide-react";
+import { CalendarDays, Check, Mic, Pill, RotateCcw, Volume2 } from "lucide-react";
 import { activePlan, findWarningSign, formatCareDate, type CareItem, type Language } from "@/lib/domain";
 import { verbalConfirmation } from "@/lib/assessment";
 import { conversationItems, type ConversationTopic } from "@/lib/plan-conversation";
@@ -13,6 +13,7 @@ import { voiceCopy } from "@/lib/voice-copy";
 import DictationField from "./DictationField";
 import EmergencyAlert from "./EmergencyAlert";
 import FlowConfirmation from "./FlowConfirmation";
+import { ScheduleCues } from "./PatientHome";
 import { PageHeading } from "./care-ui";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
@@ -60,7 +61,6 @@ export default function PlanConversation({ topic, itemId, voiceIntent, openPlan,
   const answerRegion = useRef<HTMLDivElement>(null);
   const rate = state.settings.playbackSpeed;
   const usesFlow = state.settings.voiceProvider === "flow";
-  const usesWisprApi = state.settings.voiceProvider === "wispr-api";
   const matched = conversationItems(plan, { ...selected, question: confirmedQuestion });
   const needsTranslation = language !== "en" && matched.some((item) => instructionLanguage(item, language) !== language);
   const title = selected.topic === "medication" ? text.medicines : selected.topic === "appointment" ? text.appointment : matched[0]?.title;
@@ -106,7 +106,7 @@ export default function PlanConversation({ topic, itemId, voiceIntent, openPlan,
 
   function readQuestion(value: string) {
     const spokenLanguage = transcriptLanguage(value, preferredLanguage);
-    const prompt = usesFlow || usesWisprApi ? ` ${voiceCopy[spokenLanguage].spokenConfirmationHint}` : "";
+    const prompt = ` ${voiceCopy[spokenLanguage].spokenConfirmationHint}`;
     play(`${patientCopy[spokenLanguage].confirmQuestion} ${value}${prompt}`, spokenLanguage);
   }
 
@@ -172,17 +172,17 @@ export default function PlanConversation({ topic, itemId, voiceIntent, openPlan,
           <h2>{text.confirmQuestion}</h2>
           <Textarea aria-label={text.typeQuestion} ref={confirmation} value={question} onChange={(event) => setQuestion(event.target.value)} maxLength={3000} />
           {usesFlow && <FlowConfirmation language={language} onCommand={handleVoiceReply} />}
-          {usesWisprApi && <>
+          {!usesFlow && <>
             <DictationField id="patient-voice-reply" label={copy.speakConfirmation} dictationLanguage={language} value={voiceReply} onChange={setVoiceReply} onTranscript={(reply) => {
               setReplyError(!handleVoiceReply(reply));
               setVoiceReply("");
             }} />
             {replyError && <p role="status">{copy.flowConfirmationRetry}</p>}
           </>}
-          <div className="care-actions justify-center">
-            <Button disabled={!question.trim()} type="submit">{text.getAnswer}</Button>
-            <Button disabled={!question.trim()} type="button" variant="outline" onClick={() => readQuestion(question)}><Volume2 aria-hidden="true" />{copy.read}</Button>
-            <Button type="button" variant="outline" onClick={reset}>{copy.again}</Button>
+          <div className="confirmation-actions">
+            <Button className="confirm-yes" disabled={!question.trim()} type="submit"><Check aria-hidden="true" size={26} />{text.confirmYes}</Button>
+            <Button className="confirm-retry" type="button" variant="outline" onClick={reset}><RotateCcw aria-hidden="true" size={24} />{text.confirmRetry}</Button>
+            <Button disabled={!question.trim()} type="button" variant="outline" onClick={() => readQuestion(question)}><Volume2 aria-hidden="true" />{text.listen}</Button>
           </div>
         </form>}
         {stage === "answer" && <div className="conversation-center" ref={answerRegion} tabIndex={-1} aria-label={title ?? text.talk}>
@@ -190,7 +190,10 @@ export default function PlanConversation({ topic, itemId, voiceIntent, openPlan,
           {matched.length > 0
             ? <>
               {needsTranslation && <p className="care-detail">{text.originalWording}</p>}
-              <ul className="conversation-instructions">{matched.map((item) => <li key={item.id} lang={instructionLanguage(item, language) === "hinglish" ? "hi-Latn" : instructionLanguage(item, language)}>{wording(item, language, simple)}</li>)}</ul>
+              <ul className="conversation-instructions">{matched.map((item) => <li key={item.id} lang={instructionLanguage(item, language) === "hinglish" ? "hi-Latn" : instructionLanguage(item, language)}>
+                <div>{wording(item, language, simple)}</div>
+                <ScheduleCues item={item} language={language} />
+              </li>)}</ul>
             </>
             : <p className="conversation-answer">{answer}</p>}
           {plan && matched.length > 0 && <p className="care-detail">{text.verified} · v{plan.version}</p>}

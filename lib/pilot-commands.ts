@@ -17,6 +17,11 @@ const item = z.object({
   sourceRefs: z.array(citation).max(20),
   review: z.enum(["missing", "uncertain"]).optional(),
   translations: z.partialRecord(language, content).optional(),
+  schedule: z.object({
+    dayparts: z.array(z.enum(["morning", "afternoon", "evening", "night"])).max(4).optional(),
+    meal: z.enum(["before-food", "after-food", "with-food"]).optional(),
+    pillCount: z.number().int().positive().max(20).optional(),
+  }).optional(),
 });
 const action = <N extends string, A extends z.ZodTuple>(name: N, args: A) => z.object({ action: z.literal(name), args });
 

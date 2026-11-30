@@ -1,7 +1,7 @@
 "use client";
 
 import { BellRing, ClipboardCheck, FileText, ListChecks, Mic, ShieldCheck, TriangleAlert, UserRound } from "lucide-react";
-import { activePlan, languageLabels, latestAssessment, roleLabels } from "@/lib/domain";
+import { activePlan, formatCareDate, languageLabels, latestAssessment, roleLabels } from "@/lib/domain";
 import { useCareRelay } from "@/lib/store";
 import { CareRow, CareSection, PageHeading, PlanStatus } from "./care-ui";
 import { Alert, AlertDescription } from "./ui/alert";
@@ -26,7 +26,7 @@ export default function CareTeamHome({ navigate }: { navigate: Navigate }) {
     return { ...person, understood, status };
   });
 
-  const teamList = <CareSection title={role === "clinician" ? "Family understanding" : "Family care team"}
+  const teamList = <CareSection title={role === "clinician" ? "Family understanding" : "Care check understanding"}
     action={<Button variant="ghost" onClick={() => navigate("care-team")}>View team</Button>}>
     {statuses.map((person) => <CareRow key={person.id} icon={UserRound} title={person.name}
       detail={languageLabels[person.language]} action={<Badge variant="secondary" className="text-wrap">{person.status}</Badge>} />)}
@@ -57,10 +57,38 @@ export default function CareTeamHome({ navigate }: { navigate: Navigate }) {
     </div>;
   }
 
+  const person = state.participants.find((entry) => entry.id === role);
   const handovers = state.handovers.filter((entry) => entry.assigneeId === role);
+  const urgentAlerts = state.escalations.filter((entry) => entry.status === "open" && entry.urgent);
+
   return <div className="role-home">
-    <PageHeading title={`Welcome, ${roleLabels[role]}`} description="See what you’re responsible for and help the patient recover at home." />
+    <PageHeading title={`Welcome, ${person?.name ?? roleLabels[role]}`} description="Track patient understanding, symptom check-ins, and your care responsibilities." />
+    {urgentAlerts.length > 0 && <Card className="urgent-caregiver-banner" role="alert">
+      <div className="urgent-caregiver-head">
+        <TriangleAlert size={24} aria-hidden="true" />
+        <span>Urgent warning sign reported ({urgentAlerts.length})</span>
+      </div>
+      {urgentAlerts.map((entry) => {
+        const reporter = state.participants.find((item) => item.id === entry.participantId)?.name ?? roleLabels[entry.participantId];
+        return <div key={entry.id}>
+          <strong>{reporter}:</strong> “{entry.question}”
+          <div className="urgent-caregiver-note"><time dateTime={entry.createdAt}>{new Date(entry.createdAt).toLocaleString()}</time> · {entry.context}</div>
+        </div>;
+      })}
+      <p className="urgent-caregiver-note">In-app warning entry only — not automatic emergency dispatch. Check on the patient or call local emergency services immediately.</p>
+      <div><Button variant="outline" onClick={() => navigate("care-team", { teamTab: "Escalations" })}>Open escalations</Button></div>
+    </Card>}
     <PlanStatus plan={plan} />
+    {teamList}
+    <CareSection title="Recent symptom check-ins">
+      {state.checkIns.length === 0 && <p className="care-detail mt-3">No recovery check-ins logged yet.</p>}
+      {state.checkIns.slice(0, 4).map((entry) => {
+        const reporter = state.participants.find((item) => item.id === entry.participantId)?.name ?? roleLabels[entry.participantId];
+        return <CareRow key={entry.id} icon={entry.warningItemId ? TriangleAlert : ClipboardCheck}
+          title={entry.text} detail={`${reporter} · ${formatCareDate(entry.createdAt)}`}
+          action={entry.warningItemId ? <Badge variant="destructive">Warning sign</Badge> : undefined} />;
+      })}
+    </CareSection>
     <CareSection title="Your responsibilities" action={<Button variant="ghost" onClick={() => navigate("care-team", { teamTab: "Handovers" })}>View handovers</Button>}>
       {handovers.length === 0 && <p className="care-detail mt-3">Assignments will appear here when the care team proposes them.</p>}
       {handovers.map((entry) => <CareRow key={entry.id} icon={ListChecks} title={plan?.items.find((item) => item.id === entry.itemId)?.title ?? "Care responsibility"}
@@ -72,7 +100,6 @@ export default function CareTeamHome({ navigate }: { navigate: Navigate }) {
       <CareRow icon={ShieldCheck} title="A quick care check" detail="Explain the instructions in your own words."
         action={<Button onClick={() => navigate("teach-back")}><Mic />Start care check</Button>} />
     </CareSection>
-    {teamList}
     <CheckIn />
   </div>;
 }

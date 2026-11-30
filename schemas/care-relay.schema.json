@@ -52,6 +52,14 @@
         "keywords": { "type": "array", "items": { "type": "string" } },
         "sourceRefs": { "type": "array", "items": { "$ref": "#/$defs/SourceRef" } },
         "review": { "enum": ["missing", "uncertain"] },
+        "schedule": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "dayparts": { "type": "array", "items": { "enum": ["morning", "afternoon", "evening", "night"] } },
+            "meal": { "enum": ["before-food", "after-food", "with-food"] },
+            "pillCount": { "type": "integer", "minimum": 1, "maximum": 20 }
+          }
+        },
         "translations": {
           "type": "object",
           "additionalProperties": false,

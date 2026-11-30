@@ -24,6 +24,11 @@ export interface CareItem {
   sourceRefs: SourceRef[];
   review?: "missing" | "uncertain";
   translations?: Partial<Record<Language, string>>;
+  schedule?: {
+    dayparts?: ("morning" | "afternoon" | "evening" | "night")[];
+    meal?: "before-food" | "after-food" | "with-food";
+    pillCount?: number;
+  };
 }
 
 export interface CarePlan {
@@ -225,16 +230,22 @@ export function normalizeCareText(text: string): string {
 
 export function findWarningSign(items: CareItem[], text: string): CareItem | undefined {
   const normalized = normalizeCareText(text);
+  const clauses = normalized.split(/[.!?,;।]+|\bbut\b|\bhowever\b|ஆனால்/gu);
   return items.find((item) => {
     if (item.kind !== "warning") return false;
     return [item.title, ...(item.keywords ?? [])].some((keyword) => {
       const phrase = normalizeCareText(keyword);
       if (!phrase) return false;
       const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const mentions = normalized.matchAll(new RegExp(`(?<![\\p{L}\\p{M}])${escaped}(?![\\p{L}\\p{M}])`, "gu"));
-      for (const mention of mentions) {
-        const prefix = normalized.slice(0, mention.index).split(/[.!?,;]/).at(-1) ?? "";
-        if (!/\b(?:no|without|denies|do not have|don't have|not having)\s+(?:any\s+)?$/.test(prefix)) return true;
+      for (const clause of clauses) {
+        const mentions = clause.matchAll(new RegExp(`(?<![\\p{L}\\p{M}])${escaped}(?![\\p{L}\\p{M}])`, "gu"));
+        for (const mention of mentions) {
+          const prefix = clause.slice(0, mention.index);
+          const suffix = clause.slice((mention.index ?? 0) + phrase.length);
+          const negativeBefore = /\b(?:no|without|denies|not|do not have|don't have|not having|not feeling)\s+(?:(?:any|a|high|severe|very|really)\s+)*$/.test(prefix);
+          const negativeAfter = /^\s*(?:இல்லை|இல்ல|கிடையாது|வரவில்லை|வரல|not present|is absent)(?![\p{L}\p{M}])/u.test(suffix);
+          if (!negativeBefore && !negativeAfter) return true;
+        }
       }
       return false;
     });
@@ -266,6 +277,7 @@ export function careItemSignature(item: CareItem): string {
     item.kind, item.title, item.instruction, item.detail, item.timing, item.dosage, item.date,
     [...(item.keywords ?? [])].sort(),
     Object.entries(item.translations ?? {}).sort(),
+    item.schedule,
   ]);
 }
 

@@ -13,6 +13,19 @@ pnpm dev
 
 Open [CareRelay on localhost](http://localhost:3000). Run `pnpm typecheck` for TypeScript checks and `pnpm build` followed by `pnpm start` for the production server. Build and dev commands prepare the bundled OCR assets.
 
+### Demo versus pilot mode
+
+`CARERELAY_MODE` chooses authentication and persistence, not a different UI version:
+
+| Mode | Identity and data | Purpose |
+| --- | --- | --- |
+| `demo` (also the current fallback when the value is absent or is not `pilot`) | No sign-in; fictional Lakshmi Amma plan in this browser's `care-relay/v2/demo` storage; role switcher and Reset demo | Hackathon exploration without secret keys |
+| `pilot` | Supabase sign-in, account-assigned role, and shared server workspace; requires configured Supabase and membership | Testing with separate invited accounts/devices |
+
+Both render the same `Workspace` and role-specific components. A patient gets the simplified patient navigation in either mode; clinicians and caregivers get their own screens. Clinician code is retained, and the demo presenter menu can still select it. Demo state does not copy to the pilot database. Local demo changes synchronize only across tabs in the same browser profile and origin, not across devices. Restart the server after changing mode; Docker explicitly sets `demo`.
+
+Run `node --test tests/care-workflows.test.mjs` for fixture, schedule intent, Tamil/English warning-negation, teach-back, and stale-plan regression checks. Browser microphone and Tamil playback quality still require the actual presentation device and speaker; passing automated checks does not establish those capabilities.
+
 ## Supabase pilot on Vercel
 
 1. Create a dedicated Supabase project for fictional data. Apply [the pilot migration](supabase/migrations/202611280001_care_relay_pilot.sql) with Supabase migrations or run it once in the new project's SQL Editor. Disable public signups in Supabase Auth, and create confirmed email/password accounts for the clinician and any participants you plan to invite.
@@ -24,7 +37,9 @@ Pilot mode uses one workspace and one role per account. Postgres stores the care
 
 ## Dictate with the Wispr Flow app
 
-Flow is the default voice input and works within the installed app's dictation limits. On **Talk** or **Start care check**, choose **Dictate with Flow** to focus the transcript field. Dictate fictional text using the Flow shortcut. If Flow pastes into the focused field, CareRelay opens the review and focuses the **Reply with Wispr Flow** field. Dictate “Yes, right” or “Try again”, or use their Tamil or Hindi equivalents. The review button is available if your Flow setup inserts text without a browser paste event. On Windows the default push-to-talk shortcut is **Ctrl + Windows**. Select Tamil in Flow's languages before testing Tamil. [Wispr Flow setup](https://docs.wisprflow.ai/articles/3152211871-setup-guide) · [Dictation languages](https://docs.wisprflow.ai/articles/3191899797)
+The seeded demo starts with browser speech recognition. Use the voice setup controls to switch to the installed Flow app if browser recognition is unavailable or inaccurate. Browser speech recognition needs a supported browser and may depend on an online recognition service; no application API key is required. The optional Wispr API adapter requires separately approved access, which the hackathon Flow Pro benefit does not itself provide.
+
+Flow remains the default voice input for the pilot and works within the installed app's dictation limits. On **Talk** or **Start care check**, choose **Dictate with Flow** to focus the transcript field. Dictate fictional text using the Flow shortcut. If Flow pastes into the focused field, CareRelay opens the review and focuses the **Reply with Wispr Flow** field. Dictate “Yes, right” or “Try again”, or use their Tamil or Hindi equivalents. The review button is available if your Flow setup inserts text without a browser paste event. On Windows the default push-to-talk shortcut is **Ctrl + Windows**. Select Tamil in Flow's languages before testing Tamil. [Wispr Flow setup](https://docs.wisprflow.ai/articles/3152211871-setup-guide) · [Dictation languages](https://docs.wisprflow.ai/articles/3191899797)
 
 ### Optional Voice Interface API
 
@@ -47,7 +62,7 @@ Use **Wispr → Voice kit** for prompts that draft localized instructions with F
 
 ## Data and integrations
 
-- CareRelay opens with an empty draft and generic role slots. The first load after this change clears the legacy demo workspace from the browser. New records persist in localStorage with updates shared across same-origin tabs. The selected role is tab-scoped. Demo invite links select a caregiver and can carry the verified dictionary snapshot. The [shared data schema](schemas/care-relay.schema.json) describes the persisted records.
+- The browser demo opens with a fictional verified plan for Lakshmi Amma and caregivers Karthik and Meena. It persists in an isolated `care-relay/v2/demo` namespace, with role selection scoped to the tab. Reset demo replaces only that demo state; existing browser workspaces and Supabase pilot data are untouched. Same-origin tabs in the same browser profile share updates. Pilot workspaces start empty and use server persistence. The [shared data schema](schemas/care-relay.schema.json) describes the persisted records.
 - Source imports support text, text-based PDFs, and English image OCR in the browser. Review extracted text, citations, and amber review fields against the original. For scans or unreadable files, paste or dictate from the preview.
 - Import a Notetaker export through **Care plan → Import source → Consultation transcript**.
 - Browser speech recognition and playback depend on the device’s supported languages and voices. Wispr Flow uses system dictation into the focused field. Typed responses work without a microphone.

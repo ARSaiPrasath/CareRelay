@@ -29,7 +29,7 @@ export function CareRow({ icon: Icon, title, detail, action }: {
     <span className="care-icon"><Icon size={22} aria-hidden="true" /></span>
     <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
       <h3>{title}</h3>
-      {detail && <p className="care-detail">{detail}</p>}
+      {detail && <div className="care-detail">{detail}</div>}
     </div>
     {action}
   </div>;

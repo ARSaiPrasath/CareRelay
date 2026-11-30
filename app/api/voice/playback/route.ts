@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { googleCloudConfigured, googleCloudHeaders } from "@/lib/google-cloud";
 import { pilotEnabled } from "@/lib/pilot-mode";
-import { authorizeProviderCall, sameOrigin } from "@/lib/pilot-server";
+import { authorizeProviderCall, sameOrigin, pilotIdentity, pilotDatabase, getMembership } from "@/lib/pilot-server";
 import { speechLocales, speechSegments } from "@/lib/speech-text";
 
 const playback = z.object({
@@ -12,6 +12,17 @@ const playback = z.object({
 });
 
 const synthesizeUrl = "https://texttospeech.googleapis.com/v1/text:synthesize";
+
+export async function GET() {
+  let available = false;
+  if (pilotEnabled && googleCloudConfigured()) {
+    try {
+      const user = await pilotIdentity();
+      available = Boolean(user && await getMembership(pilotDatabase(), user.id));
+    } catch { /* Unconfigured or signed-out sessions use local playback. */ }
+  }
+  return NextResponse.json({ available }, { headers: { "Cache-Control": "private, no-store" } });
+}
 
 function escapeXml(text: string) {
   return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")

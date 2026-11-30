@@ -8,6 +8,7 @@ export interface VoiceResult {
 }
 
 interface VoiceCallbacks {
+  onStarted?: () => void;
   language: Language;
   dictionary: string[];
   onInterim: (text: string) => void;
@@ -17,9 +18,18 @@ interface VoiceCallbacks {
   onFocus: () => void;
 }
 
-interface VoiceSession {
+export interface VoiceSession {
   stop: () => void;
   cancel: () => void;
+}
+
+let microphoneOwner: (() => void) | undefined;
+export function claimMicrophone(cancel: () => void) {
+  microphoneOwner?.();
+  microphoneOwner = cancel;
+}
+export function releaseMicrophone(cancel: () => void) {
+  if (microphoneOwner === cancel) microphoneOwner = undefined;
 }
 
 export type VoiceProvider = "browser" | "flow" | "wispr-api";
@@ -33,6 +43,7 @@ export interface VoiceInputAdapter {
 interface RecognitionAlternative { transcript: string; confidence: number }
 interface RecognitionResult { isFinal: boolean; 0: RecognitionAlternative }
 interface Recognition {
+  onstart: (() => void) | null;
   lang: string;
   continuous: boolean;
   interimResults: boolean;
@@ -68,17 +79,28 @@ const browserVoice: VoiceInputAdapter = {
     let submission: VoiceResult | undefined;
     let interimText = "";
     let limit: ReturnType<typeof setTimeout>;
+    let processingLimit: ReturnType<typeof setTimeout>;
+    let processing = false;
+    const reportProcessing = () => { if (!processing) { processing = true; callbacks.onProcessing(); } };
     recognition.lang = speechLocales[callbacks.language];
+    recognition.onstart = () => { if (!completed) callbacks.onStarted?.(); };
     recognition.continuous = false;
     recognition.interimResults = true;
     const finish = () => {
       completed = true;
       clearTimeout(limit);
+      clearTimeout(processingLimit);
     };
     const session: VoiceSession = {
       stop() {
         if (completed) return;
-        callbacks.onProcessing();
+        reportProcessing();
+        processingLimit = setTimeout(() => {
+          if (completed) return;
+          finish();
+          recognition.abort();
+          callbacks.onError("service");
+        }, 8000);
         try {
           recognition.stop();
         } catch {
@@ -118,7 +140,7 @@ const browserVoice: VoiceInputAdapter = {
     recognition.onend = () => {
       if (completed) return;
       finish();
-      callbacks.onProcessing();
+      reportProcessing();
       if (submission?.transcript) callbacks.onResult(submission);
       else if (interimText) callbacks.onResult({ transcript: interimText, confidence: 0 });
       else callbacks.onError("empty");
@@ -193,6 +215,7 @@ const wisprVoice: VoiceInputAdapter = {
     let recorder: MediaRecorder | undefined;
     let stream: MediaStream | undefined;
     let limit: ReturnType<typeof setTimeout>;
+    let processingLimit: ReturnType<typeof setTimeout>;
     const release = () => {
       clearTimeout(limit);
       stream?.getTracks().forEach((track) => track.stop());
@@ -211,6 +234,7 @@ const wisprVoice: VoiceInputAdapter = {
       },
       cancel() {
         controller.abort();
+        clearTimeout(processingLimit);
         if (recorder?.state === "recording") recorder.stop();
         release();
       },
@@ -238,6 +262,12 @@ const wisprVoice: VoiceInputAdapter = {
             return;
           }
           try {
+            processingLimit = setTimeout(() => {
+              if (!controller.signal.aborted) {
+                session.cancel();
+                callbacks.onError("service");
+              }
+            }, 20000);
             const body = new FormData();
             body.set("audio", await wavAudio(chunks, type), "synthetic-voice.wav");
             body.set("language", callbacks.language);
@@ -246,15 +276,19 @@ const wisprVoice: VoiceInputAdapter = {
             const response = await fetch("/api/voice", { method: "POST", body, signal: controller.signal });
             if (!response.ok) throw new Error("Voice service unavailable");
             const data: VoiceResult = await response.json();
+            if (typeof data?.transcript !== "string") throw new Error("Invalid transcript");
             if (!controller.signal.aborted) {
               if (data.transcript.trim()) callbacks.onResult(data);
               else callbacks.onError("empty");
             }
           } catch {
             if (!controller.signal.aborted) callbacks.onError("service");
+          } finally {
+            clearTimeout(processingLimit);
           }
         };
         recorder.start();
+        callbacks.onStarted?.();
         limit = setTimeout(session.stop, 25000);
       } catch (error) {
         release();
@@ -274,6 +308,25 @@ export const voiceAdapters: Record<VoiceProvider, VoiceInputAdapter> = {
 };
 
 let playbackRequest: AbortController | undefined;
+let audioManifest: Promise<Record<string, Record<string, string>>> | undefined;
+let cloudPlayback: Promise<boolean> | undefined;
+
+async function playStaticVoice(text: string, language: Language, rate: number, signal: AbortSignal) {
+  audioManifest ??= fetch("/audio/manifest.json").then(response => response.ok ? response.json() : {}).catch(() => ({}));
+  const manifest = await audioManifest;
+  signal.throwIfAborted();
+  const path = manifest?.[language]?.[text.trim()];
+  if (typeof path !== "string" || !/^\/audio\/[\w/.-]+\.(?:mp3|wav|ogg)$/.test(path) || path.includes("..")) return false;
+  const audio = new Audio(path);
+  audio.playbackRate = rate;
+  const stop = () => { audio.pause(); audio.removeAttribute("src"); };
+  const release = () => signal.removeEventListener("abort", stop);
+  signal.addEventListener("abort", stop, { once: true });
+  audio.addEventListener("ended", release, { once: true });
+  audio.addEventListener("error", release, { once: true });
+  try { await audio.play(); return true; }
+  catch { stop(); release(); return false; }
+}
 
 async function playNeuralVoice(text: string, language: Language, rate: number, signal: AbortSignal) {
   const response = await fetch("/api/voice/playback", {
@@ -335,18 +388,25 @@ function speakWithBrowser(segments: ReturnType<typeof speechSegments>, rate: num
 }
 
 export function speakText(text: string, language: Language, rate: number, onError: () => void) {
+  microphoneOwner?.();
   stopSpeech();
   if (typeof window === "undefined") {
     onError();
     return;
   }
   const segments = speechSegments(text.trim(), language);
-  if (!segments.length || speakWithBrowser(segments, rate, onError)) return;
+  if (!segments.length) return;
   const request = new AbortController();
   playbackRequest = request;
-  void playNeuralVoice(text, language, rate, request.signal).catch(() => {
+  void (async () => {
+    if (await playStaticVoice(text, language, rate, request.signal) || request.signal.aborted) return;
+    if (speakWithBrowser(segments, rate, onError)) return;
+    cloudPlayback ??= fetch("/api/voice/playback").then(response => response.ok ? response.json() as Promise<{ available?: boolean }> : { available: false }).then(data => data.available === true).catch(() => false);
+    if (await cloudPlayback && !request.signal.aborted) {
+      try { await playNeuralVoice(text, language, rate, request.signal); return; } catch { /* device fallback below */ }
+    }
     if (!request.signal.aborted && !speakWithBrowser(segments, rate, onError, false)) onError();
-  });
+  })().catch(() => { if (!request.signal.aborted) onError(); });
 }
 
 export function stopSpeech() {

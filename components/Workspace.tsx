@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Bell, ClipboardList, HeartPulse, Home, MessageCircleQuestion, Mic, Sparkles, UsersRound, X, type LucideIcon } from "lucide-react";
+import { Bell, ClipboardList, HeartPulse, Home, MessageCircleQuestion, Mic, RotateCcw, SlidersHorizontal, Sparkles, UsersRound, Volume2, X, type LucideIcon } from "lucide-react";
 import { languageLabels, roleLabels, type Language, type Role } from "@/lib/domain";
 import { dictionaryPayload, parseDictionary, type DictionarySnapshot } from "@/lib/companion";
+import { patientCopy } from "@/lib/patient-copy";
 import type { ConversationTopic } from "@/lib/plan-conversation";
 import { useCareRelay } from "@/lib/store";
+import { speakText } from "@/lib/voice";
 import CarePlan from "./CarePlan";
 import CareTeamHome from "./CareTeamHome";
 import Companion from "./Companion";
@@ -27,18 +29,26 @@ const languages = Object.keys(languageLabels) as Language[];
 const views: View[] = ["recovery", "talk", "teach-back", "care-plan", "care-team", "questions"];
 type NavItem = { id: View; label: string; icon: LucideIcon };
 
-function navItems(role: Role): NavItem[] {
+function navItems(role: Role, language: Language): NavItem[] {
   if (role === "clinician") return [
     { id: "recovery", label: "Overview", icon: Home },
     { id: "care-plan", label: "Care plan", icon: ClipboardList },
     { id: "care-team", label: "Reconcile", icon: UsersRound },
     { id: "questions", label: "Questions", icon: MessageCircleQuestion },
   ];
+  if (role === "patient") {
+    const text = patientCopy[language];
+    return [
+      { id: "recovery", label: text.navHome, icon: Home },
+      { id: "talk", label: text.navTalk, icon: Mic },
+      { id: "care-plan", label: text.navPlan, icon: ClipboardList },
+    ];
+  }
   return [
     { id: "recovery", label: "Today", icon: Home },
     { id: "talk", label: "Talk", icon: Mic },
     { id: "care-plan", label: "My plan", icon: ClipboardList },
-    { id: "care-team", label: role === "patient" ? "Family" : "Care team", icon: UsersRound },
+    { id: "care-team", label: "Care team", icon: UsersRound },
   ];
 }
 
@@ -59,9 +69,10 @@ function readRoute(): Route | null {
   };
 }
 
-function RoleNavigation({ role, page, navigate, mobile = false }: { role: Role; page: View; navigate: Navigate; mobile?: boolean }) {
-  return <nav className={mobile ? "bottom-nav" : "sidebar-nav"} aria-label={mobile ? "Mobile navigation" : "Desktop navigation"}>
-    {navItems(role).map(({ id, label, icon: Icon }) => {
+function RoleNavigation({ role, language, page, navigate, mobile = false }: { role: Role; language: Language; page: View; navigate: Navigate; mobile?: boolean }) {
+  const items = navItems(role, language);
+  return <nav className={mobile ? "bottom-nav" : "sidebar-nav"} data-count={items.length} aria-label={mobile ? "Mobile navigation" : "Desktop navigation"}>
+    {items.map(({ id, label, icon: Icon }) => {
       const current = page === id || (id === "talk" && page === "teach-back");
       return <Button key={id} asChild variant="ghost" className="navigation-link">
         <a href={`#${id}`} aria-current={current ? "page" : undefined} onClick={(event) => {
@@ -75,14 +86,17 @@ function RoleNavigation({ role, page, navigate, mobile = false }: { role: Role; 
 }
 
 export default function Workspace() {
-  const { state, role, setRole, setLanguage, ready, dismissReminder, pilot } = useCareRelay();
+  const { state, role, setRole, setLanguage, resetDemo, ready, dismissReminder, pilot } = useCareRelay();
   const [route, setRoute] = useState<Route>({ page: "recovery" });
   const [companion, setCompanion] = useState(false);
+  const [demoMenu, setDemoMenu] = useState(false);
   const wisprTrigger = useRef<HTMLButtonElement>(null);
   const [notices, setNotices] = useState(false);
   const [invited, setInvited] = useState(false);
   const [invitedDictionary, setInvitedDictionary] = useState<DictionarySnapshot | null>(null);
   const person = state.participants.find((participant) => participant.id === role);
+  const language: Language = person?.language ?? "en";
+  const text = patientCopy[language];
   const reminders = state.reminders.filter((item) => !item.dismissed && (role === "clinician" || item.participantId === role));
   const escalations = state.escalations.filter((item) => item.status === "open" && (role === "clinician" || item.participantId === role));
 
@@ -121,6 +135,7 @@ export default function Workspace() {
 
   function navigate(page: View, options: ViewOptions = {}) {
     setNotices(false);
+    setDemoMenu(false);
     setRoute({ page, ...options });
     const params = new URLSearchParams();
     if (options.itemId) params.set("item", options.itemId);
@@ -131,6 +146,14 @@ export default function Workspace() {
     window.scrollTo({ top: 0 });
   }
 
+  function hearCurrentScreen() {
+    const prompt = route.page === "recovery" ? `${text.greeting}. ${text.ask} ${text.tapToSpeak}.`
+      : route.page === "talk" ? `${text.talk}. ${text.talkHint}`
+      : route.page === "teach-back" ? `${text.tileCheck}. ${text.checkHint}`
+      : `${text.navPlan}. ${text.today}`;
+    speakText(prompt, language, state.settings.playbackSpeed, () => undefined);
+  }
+
   return <div className="workspace">
     <a className="skip-link" href="#main-content">Skip to content</a>
     <header className="topbar">
@@ -138,36 +161,72 @@ export default function Workspace() {
         <span className="brand-icon"><HeartPulse size={25} aria-hidden="true" /></span>CareRelay
       </a>
       <div className="top-actions">
-        <NativeSelect aria-label="Language" value={person?.language ?? "en"} onChange={(event) => setLanguage(role, event.target.value as Language)}>
-          {languages.map((language) => <NativeSelectOption key={language} value={language}>{languageLabels[language]}</NativeSelectOption>)}
-        </NativeSelect>
-        {!pilot && <NativeSelect aria-label="Demo role" value={role} onChange={(event) => { setRole(event.target.value as Role); navigate("recovery"); }}>
-          {roles.map((id) => <NativeSelectOption key={id} value={id}>{roleLabels[id]}</NativeSelectOption>)}
-        </NativeSelect>}
-        {pilot && <Button variant="ghost" onClick={() => void pilot.signOut()} aria-label={`Sign out as ${roleLabels[role]}`}>Sign out</Button>}
-        {(reminders.length + escalations.length > 0 || notices) && <div className="notifications">
-          <Button size="icon" variant="outline" className="notify-button" aria-label="Notifications" aria-expanded={notices} onClick={() => setNotices(!notices)}>
-            <Bell aria-hidden="true" /><span className="notification-dot" />
+        {role === "patient" ? <>
+          <Button variant="outline" onClick={() => setLanguage("patient", language === "ta" ? "en" : "ta")} aria-label="Switch language">
+            {language === "ta" ? "English" : "தமிழ்"}
           </Button>
-          {notices && <Card className="notice-menu gap-0" aria-label="Notifications">
-            <div className="notice-heading"><h2>Notifications</h2><Button size="icon" variant="ghost" aria-label="Close notifications" onClick={() => setNotices(false)}><X /></Button></div>
-            {reminders.map((item) => <div className="notice-item" key={item.id}><span>{item.message}</span><Button variant="ghost" onClick={() => {
-              if (role === "clinician" && pilot) navigate("care-team");
-              else {
-                if (role === "clinician") setRole(item.participantId);
-                else dismissReminder(item.id);
-                navigate("teach-back", { itemId: item.itemId });
-              }
-            }}>Open</Button></div>)}
-            {escalations.map((item) => <div className="notice-item" key={item.id}><span>{item.question}</span><Button variant="ghost" onClick={() => navigate("questions")}>Open</Button></div>)}
-          </Card>}
-        </div>}
-        <Button ref={wisprTrigger} variant="outline" onClick={() => setCompanion(true)}><Sparkles aria-hidden="true" />Wispr</Button>
+          <Button variant="outline" onClick={hearCurrentScreen}>
+            <Volume2 aria-hidden="true" /><span>{text.hearScreen}</span>
+          </Button>
+          {pilot && <Button variant="ghost" onClick={() => void pilot.signOut()} aria-label={`Sign out as ${roleLabels[role]}`}>Sign out</Button>}
+          <div className="demo-menu-wrap">
+            <Button ref={wisprTrigger} variant="ghost" aria-expanded={demoMenu} aria-label={text.demoControls} onClick={() => setDemoMenu(!demoMenu)}>
+              <SlidersHorizontal aria-hidden="true" /><span>{text.demoControls}</span>
+            </Button>
+            {demoMenu && <Card className="demo-menu" aria-label={text.demoControls}>
+              <div className="demo-menu-head">
+                <strong>{text.demoControls}</strong>
+                <Button size="icon" variant="ghost" aria-label="Close menu" onClick={() => setDemoMenu(false)}><X /></Button>
+              </div>
+              {!pilot && <NativeSelect aria-label="Demo role" value={role} onChange={(event) => { setRole(event.target.value as Role); setDemoMenu(false); navigate("recovery"); }}>
+                {roles.map((id) => <NativeSelectOption key={id} value={id}>{roleLabels[id]}</NativeSelectOption>)}
+              </NativeSelect>}
+              <NativeSelect aria-label="Language" value={language} onChange={(event) => setLanguage(role, event.target.value as Language)}>
+                {languages.map((lang) => <NativeSelectOption key={lang} value={lang}>{languageLabels[lang]}</NativeSelectOption>)}
+              </NativeSelect>
+              {!pilot && resetDemo && <Button variant="outline" onClick={() => { resetDemo(); setDemoMenu(false); navigate("recovery"); }}>
+                <RotateCcw aria-hidden="true" />{text.resetDemo}
+              </Button>}
+              <Button variant="outline" onClick={() => { setDemoMenu(false); setCompanion(true); }}>
+                <Sparkles aria-hidden="true" />Wispr
+              </Button>
+            </Card>}
+          </div>
+        </> : <>
+          <NativeSelect aria-label="Language" value={language} onChange={(event) => setLanguage(role, event.target.value as Language)}>
+            {languages.map((lang) => <NativeSelectOption key={lang} value={lang}>{languageLabels[lang]}</NativeSelectOption>)}
+          </NativeSelect>
+          {!pilot && <NativeSelect aria-label="Demo role" value={role} onChange={(event) => { setRole(event.target.value as Role); navigate("recovery"); }}>
+            {roles.map((id) => <NativeSelectOption key={id} value={id}>{roleLabels[id]}</NativeSelectOption>)}
+          </NativeSelect>}
+          {!pilot && resetDemo && <Button variant="ghost" onClick={() => { resetDemo(); navigate("recovery"); }} aria-label="Reset demo">
+            <RotateCcw aria-hidden="true" />
+          </Button>}
+          {pilot && <Button variant="ghost" onClick={() => void pilot.signOut()} aria-label={`Sign out as ${roleLabels[role]}`}>Sign out</Button>}
+          {(reminders.length + escalations.length > 0 || notices) && <div className="notifications">
+            <Button size="icon" variant="outline" className="notify-button" aria-label="Notifications" aria-expanded={notices} onClick={() => setNotices(!notices)}>
+              <Bell aria-hidden="true" /><span className="notification-dot" />
+            </Button>
+            {notices && <Card className="notice-menu gap-0" aria-label="Notifications">
+              <div className="notice-heading"><h2>Notifications</h2><Button size="icon" variant="ghost" aria-label="Close notifications" onClick={() => setNotices(false)}><X /></Button></div>
+              {reminders.map((item) => <div className="notice-item" key={item.id}><span>{item.message}</span><Button variant="ghost" onClick={() => {
+                if (role === "clinician" && pilot) navigate("care-team");
+                else {
+                  if (role === "clinician") setRole(item.participantId);
+                  else dismissReminder(item.id);
+                  navigate("teach-back", { itemId: item.itemId });
+                }
+              }}>Open</Button></div>)}
+              {escalations.map((item) => <div className="notice-item" key={item.id}><span>{item.question}</span><Button variant="ghost" onClick={() => navigate("questions")}>Open</Button></div>)}
+            </Card>}
+          </div>}
+          <Button ref={wisprTrigger} variant="outline" onClick={() => setCompanion(true)}><Sparkles aria-hidden="true" />Wispr</Button>
+        </>}
       </div>
     </header>
     <div className="workspace-layout">
       <aside className="sidebar">
-        <RoleNavigation role={role} page={route.page} navigate={navigate} />
+        <RoleNavigation role={role} language={language} page={route.page} navigate={navigate} />
         <p className="sidebar-footer">Synthetic data only</p>
       </aside>
       <main id="main-content" tabIndex={-1} className="page-content" data-role={role}>
@@ -189,7 +248,7 @@ export default function Workspace() {
           initialTab={route.page === "questions" ? "Escalations" : route.teamTab} />}
       </main>
     </div>
-    <RoleNavigation role={role} page={route.page} navigate={navigate} mobile />
+    <RoleNavigation role={role} language={language} page={route.page} navigate={navigate} mobile />
     <Companion open={companion} close={() => setCompanion(false)} invitedDictionary={invitedDictionary} trigger={wisprTrigger} />
   </div>;
 }
