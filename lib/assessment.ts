@@ -36,6 +36,7 @@ const timeAliases = {
   dinner: /\bdinner\b|\brat ka khana\b|\braat ka khaana\b|रात का खाना|இரவு உணவ/iu,
   before: /\bbefore\b|\bmun(?:naadi)?\b|\bpehle\b|पहले|முன்/iu,
   after: /\bafter\b|\b(?:apparam|appuram|piragu)\b|\bbaad\b|बाद|பின்|பிறகு|கழித்து|அப்புறம்/iu,
+  withFood: /\bwith (?:food|meals?|breakfast|dinner)\b|खाने के साथ|உணவுடன்/iu,
   once: /\bonce\b/iu,
   twice: /\btwice\b/iu,
 };
@@ -94,8 +95,9 @@ function clockTimes(text: string) {
       hours: suffix ? hours % 12 + (suffix === "pm" ? 12 : 0) : hours,
       minutes,
       ambiguous: !suffix && hours > 0 && hours < 12,
+      valid: !suffix || (hours > 0 && hours <= 12),
     };
-  }).filter((time) => time.hours < 24 && time.minutes < 60);
+  }).filter((time) => time.valid && time.hours < 24 && time.minutes < 60);
 }
 
 function doses(text: string) {
@@ -111,11 +113,11 @@ function doses(text: string) {
 
 const countWords: Record<string, number> = {
   one: 1, two: 2, three: 3, four: 4, five: 5, ek: 1, do: 2, teen: 3, char: 4,
-  एक: 1, दो: 2, तीन: 3, ஒன்று: 1, இரண்டு: 2, மூன்று: 3,
+  एक: 1, दो: 2, तीन: 3, ஒரு: 1, ஒன்று: 1, இரண்டு: 2, மூன்று: 3,
 };
 
 function pillCounts(text: string) {
-  return Array.from(text.matchAll(/(?<![\p{L}\p{M}\p{N}])(\d+|one|two|three|four|five|ek|do|teen|char|एक|दो|तीन|ஒன்று|இரண்டு|மூன்று)\s+(?:(?:\d+(?:\.\d+)?)\s*(?:mg|mcg|g)\s+)?(?:tablets?|capsules?|pills?|goli|गोली|गोलियाँ|மாத்திரை)(?![\p{L}\p{M}])/giu),
+  return Array.from(text.matchAll(/(?<![\p{L}\p{M}\p{N}])(\d+|one|two|three|four|five|ek|do|teen|char|एक|दो|तीन|ஒரு|ஒன்று|இரண்டு|மூன்று)\s+(?:(?:\d+(?:\.\d+)?)\s*(?:mg|mcg|g)\s+)?(?:tablets?|capsules?|pills?|goli|गोली|गोलियाँ|மாத்திரை|மாத்திரைகள்)(?![\p{L}\p{M}])/giu),
     (match) => countWords[match[1]] ?? Number(match[1]));
 }
 
@@ -124,9 +126,22 @@ const medicineAliases: Record<string, RegExp> = {
   metformin: /\bmetformin\b|मेटफॉर्मिन|மெட்ஃ?பார்மின்|மெட்பார்மின்/iu,
 };
 
-function includesPhrase(text: string, phrase: string) {
+const negatedAction = /\b(?:won['’]?t|do(?:es)?n['’]?t|will not|do not|never|skip(?:ping)?)\s+(?:(?:take|have|use|go|attend|visit)\b|(?:the|my)\b)|\b(?:nahin|nahi)\s+(?:loonga|lunga|loongi|jaunga|jaungi)\b|नहीं\s+(?:लूँगा|लूंगा|लूँगी|जाऊँगा|जाऊंगा|जाऊँगी)|எடுக்க\s*(?:மாட்டேன்|வேண்டாம்|கூடாது)|எடுத்துக்கொள்ள\s*(?:மாட்டேன்|வேண்டாம்|கூடாது)|போக\s*மாட்டேன்|வர\s*மாட்டேன்/iu;
+
+function medicationDurations(text: string) {
+  return Array.from(text.matchAll(/\b(\d+)\s*(?:[- ]\s*)?(days?|weeks?)\b|(\d+)\s*(?:நாள்|நாட்கள்|நாட்களுக்கு|दिन)|\b(one|two|three|four|five)\s+(days?|weeks?)\b/giu), (match) => {
+    const amount = match[4] ? countWords[match[4]] : Number(match[1] ?? match[3]);
+    return amount * ((match[2] ?? match[5])?.startsWith("week") ? 7 : 1);
+  });
+}
+
+function dosingIntervals(text: string) {
+  return Array.from(text.matchAll(/\b(?:every\s+(\d+)\s*hours?|q(\d+)h)\b/gu), match => Number(match[1] ?? match[2]));
+}
+
+function phrasePattern(phrase: string) {
   const expression = phrase.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
-  return new RegExp("(?<![\\p{L}\\p{M}\\p{N}])" + expression + "(?![\\p{L}\\p{M}\\p{N}])", "iu").test(text);
+  return new RegExp("(?<![\\p{L}\\p{M}\\p{N}])" + expression + "(?![\\p{L}\\p{M}\\p{N}])", "iu");
 }
 
 export function assessResponse(item: CareItem, confirmedResponse: string, language: Language): AssessmentResult {
@@ -150,18 +165,21 @@ export function assessResponse(item: CareItem, confirmedResponse: string, langua
 
   if (item.kind === "medication") {
     const title = normalize(item.title);
-    const aliases = medicineAliases[title];
-    if (!aliases?.test(recall) && !includesPhrase(recall, title)) missing.push("medicine");
+    const medicineName = medicineAliases[title] ?? phrasePattern(title);
+    if (!medicineName.test(recall)) missing.push("medicine");
+    if (Object.entries(medicineAliases).some(([name, alias]) => name !== title && alias.test(recall) && !alias.test(approved))) wrong.push("medicine");
     const expected = doses(normalize(item.dosage ?? item.instruction));
     const given = doses(recall);
-    const approvedCounts = pillCounts(approved);
-    const recalledCounts = pillCounts(recall);
+    const approvedCounts = item.schedule?.pillCount ? [item.schedule.pillCount] : pillCounts(approved.replace(medicineName, ""));
+    const recalledCounts = pillCounts(recall.replace(medicineName, ""));
     if (recalledCounts.some((count) => approvedCounts.length ? !approvedCounts.includes(count) : count !== 1)) wrong.push("dose");
     else if (approvedCounts.length && !approvedCounts.every((count) => recalledCounts.includes(count))) missing.push("dose");
-    else if (expected.length) check("dose", given.length > 0, expected.every((dose) => given.includes(dose)) && given.every((dose) => expected.includes(dose)));
-    else missing.push("dose");
+    if (expected.length) check("dose", given.length > 0, expected.every((dose) => given.includes(dose)) && given.every((dose) => expected.includes(dose)));
+    else if (!approvedCounts.length) missing.push("dose");
 
-    const expectedTiming = normalize(item.timing ?? item.instruction);
+    // Imported plans may only have the first timing phrase in their summary field.
+    const expectedTiming = normalize(`${item.timing ?? ""} ${item.instruction}`);
+    const expectedIntervals = dosingIntervals(expectedTiming);
     const expectedParts = Object.entries(timeAliases).filter(([, alias]) => alias.test(expectedTiming)).map(([part]) => part);
     const givenParts = Object.entries(timeAliases).filter(([, alias]) => alias.test(recall)).map(([part]) => part);
     if (expectedParts.length) {
@@ -172,27 +190,40 @@ export function assessResponse(item: CareItem, confirmedResponse: string, langua
         || (givenParts.includes("twice") && !expectedParts.includes("twice"))
         || (/\b(?:every other|alternate days?|once a week|only when|as needed)\b/iu.test(recall)
           && !/\b(?:every other|alternate days?|once a week|only when|as needed)\b/iu.test(approved));
-      const reversed = (givenParts.includes("before") && expectedParts.includes("after"))
-        || (givenParts.includes("after") && expectedParts.includes("before"));
+      const relations = ["before", "after", "withFood"];
+      const reversed = relations.some((part) => expectedParts.includes(part))
+        && relations.some((part) => givenParts.includes(part) && !expectedParts.includes(part));
       const takesExpected = expectedParts.every((part) => givenParts.includes(part));
       if (conflicts || reversed || contradictoryFrequency || (takesExpected && /\b(?:not|never|nahi)\b|नहीं|இல்லை|கூடாது/u.test(recall))) wrong.push("timing");
       else if (!takesExpected) missing.push("timing");
     } else {
       const expectedTimes = clockTimes(expectedTiming);
       const givenTimes = clockTimes(recall);
-      if (expectedTimes.length) check("timing", givenTimes.length > 0, givenTimes.every((time) =>
-        expectedTimes.some((expected) => time.hours === expected.hours && time.minutes === expected.minutes)));
-      else missing.push("timing");
+      if (expectedTimes.length) {
+        const sameTime = (left: ReturnType<typeof clockTimes>[number], right: ReturnType<typeof clockTimes>[number]) =>
+          left.hours === right.hours && left.minutes === right.minutes;
+        if (givenTimes.some((time) => !expectedTimes.some((expected) => sameTime(time, expected)))) wrong.push("timing");
+        else if (!expectedTimes.every((time) => givenTimes.some((given) => sameTime(time, given)))) missing.push("timing");
+      }
+      else if (!expectedIntervals.length) missing.push("timing");
     }
+    const givenIntervals = dosingIntervals(recall);
+    if (givenIntervals.some(interval => !expectedIntervals.includes(interval))) wrong.push("timing");
+    else if (!expectedIntervals.every(interval => givenIntervals.includes(interval))) missing.push("timing");
+    const expectedDuration = medicationDurations(approved);
+    const givenDuration = medicationDurations(recall);
+    if ((negatedAction.test(recall) && !negatedAction.test(approved))
+      || givenDuration.some((duration) => !expectedDuration.includes(duration))) wrong.push("timing");
   }
 
   if (item.kind === "appointment") {
+    if (negatedAction.test(recall) && !negatedAction.test(approved)) wrong.push("instruction");
     const expected = dates(normalize(item.date ?? item.instruction))[0];
     const given = dates(recall);
     if (expected) check("date", given.length > 0, given.every((date) => date.day === expected.day
       && date.month === expected.month && (!date.year || !expected.year || date.year === expected.year)));
     else missing.push("date");
-    const expectedTime = clockTimes(approved)[0];
+    const expectedTime = clockTimes(approved)[0] ?? clockTimes(normalize(item.timing ?? ""))[0];
     const givenTimes = clockTimes(recall);
     if (expectedTime) {
       const evening = timeAliases.evening.test(recall) || timeAliases.night.test(recall) || timeAliases.afternoon.test(recall);
@@ -211,7 +242,7 @@ export function assessResponse(item: CareItem, confirmedResponse: string, langua
       && /\bfollow[\s-]?up\b|\bappointment\b|\bvisit\b|मुलाक़?ात|சந்திப்பு/iu.test(recall);
     if (!rest || !avoid || !exertion || !duration) missing.push("instruction");
   } else if (item.kind === "warning") {
-    const symptom = [item.title, ...(item.keywords ?? [])].some((phrase) => includesPhrase(recall, normalize(phrase)));
+    const symptom = [item.title, ...(item.keywords ?? [])].some((phrase) => phrasePattern(normalize(phrase)).test(recall));
     const action = /\b(?:emergency|ambulance)\b|आपातकाल|अस्पताल|அவசர|ஆம்புலன்ஸ்/iu.test(recall);
     const urgency = /\b(?:right away|immediately|right now|urgent|turant|abhi)\b|तुरंत|तत्काल|உடனே|உடனடியாக/iu.test(recall);
     if (!symptom || !action || !urgency) missing.push("instruction");
@@ -219,8 +250,8 @@ export function assessResponse(item: CareItem, confirmedResponse: string, langua
     missing.push("instruction");
   }
 
-  if (wrong.length) return { status: "incorrect", details: wrong };
-  if (missing.length) return { status: "incomplete", details: missing };
+  if (wrong.length) return { status: "incorrect", details: [...new Set(wrong)] };
+  if (missing.length) return { status: "incomplete", details: [...new Set(missing)] };
   return { status: "understood", details: [] };
 }
 

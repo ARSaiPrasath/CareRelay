@@ -164,12 +164,16 @@ function importItems(state: CareState, source: SourceRef, candidates: CareItem[]
       ...candidate.sourceRefs.filter((ref) => !existing.sourceRefs.some((entry) => entry.id === ref.id && entry.locator === ref.locator)),
     ];
     items[index] = { ...existing, sourceRefs };
-    if (conflictingFields.length) {
+    const currentWording = normalizeCareText(existing.instruction).replace(/[.!]+$/, "");
+    const candidateWording = normalizeCareText(candidate.instruction).replace(/[.!]+$/, "");
+    if (conflictingFields.length || currentWording !== candidateWording) {
       discrepancies = updateDiscrepancy(discrepancies, {
         id: `source-conflict-${existing.id}-${source.id}`,
         type: "source-conflict",
         title: `${existing.title} source conflict`,
-        description: conflictingFields.map((key) => `${key}: “${existing[key]}” and “${candidate[key]}”`).join(". "),
+        description: conflictingFields.length
+          ? conflictingFields.map((key) => `${key}: “${existing[key]}” and “${candidate[key]}”`).join(". ")
+          : "The wording differs across sources. Compare both instructions before approving the draft.",
         sources: sourceRefs,
         status: "open",
         itemId: existing.id,
@@ -320,7 +324,7 @@ export function createCareActions(role: Role, commit: (update: Update) => boolea
   resolveDiscrepancy(id) {
     if (role !== "clinician") return;
     commit((current) => {
-      const issue = current.discrepancies.find((entry) => entry.id === id && entry.status === "open");
+      const issue = current.discrepancies.find((entry) => entry.id === id && entry.type === "source-conflict" && entry.status === "open");
       if (!issue) return current;
       const discrepancies = updateDiscrepancy(current.discrepancies, { ...issue, status: "resolved" });
       return log({ ...current, discrepancies }, role, "Discrepancy resolved", issue.title);

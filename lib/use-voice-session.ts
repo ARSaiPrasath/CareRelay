@@ -52,6 +52,13 @@ export function useVoiceSession(language: Language) {
     releaseMicrophone(cancel);
   }, []);
 
+  const reset = useCallback(() => {
+    cancel();
+    setMessage("");
+    setNeedsConsent(false);
+    pending.current = undefined;
+  }, [cancel]);
+
   useEffect(() => {
     setPhase("idle");
     setMessage("");
@@ -124,7 +131,7 @@ export function useVoiceSession(language: Language) {
     start,
     stop() { session.current?.stop(); },
     cancel,
-    reset() { cancel(); setPhase("idle"); setMessage(""); setNeedsConsent(false); pending.current = undefined; },
+    reset,
     acceptConsent() {
       consent.current = true;
       setSetting("recordingConsent", true);

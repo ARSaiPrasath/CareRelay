@@ -1,7 +1,7 @@
 "use client";
 
 import { BellRing, ClipboardCheck, FileText, ListChecks, Mic, ShieldCheck, TriangleAlert, UserRound } from "lucide-react";
-import { activePlan, formatCareDate, languageLabels, latestAssessment, roleLabels } from "@/lib/domain";
+import { activePlan, formatCareDate, languageLabels, participantRecallStatus, roleLabels } from "@/lib/domain";
 import { useCareRelay } from "@/lib/store";
 import { CareRow, CareSection, PageHeading, PlanStatus } from "./care-ui";
 import { Alert, AlertDescription } from "./ui/alert";
@@ -15,16 +15,7 @@ export default function CareTeamHome({ navigate }: { navigate: Navigate }) {
   const { state, role, acknowledgeHandover } = useCareRelay();
   const plan = activePlan(state);
   const team = state.participants.filter((person) => person.id !== "clinician");
-  const statuses = team.map((person) => {
-    const assessments = plan?.items.map((item) => latestAssessment(state.assessments, person.id, item.id)).filter(Boolean) ?? [];
-    const reassess = assessments.some((entry) => entry?.stale)
-      || state.reminders.some((entry) => entry.participantId === person.id && entry.requiresReassessment &&
-        !assessments.some((result) => result?.itemId === entry.itemId && result.status === "understood" && !result.stale));
-    const clarification = state.discrepancies.some((entry) => entry.status === "open" && entry.participantId === person.id);
-    const understood = !reassess && !clarification && assessments.some((entry) => entry?.status === "understood");
-    const status = reassess ? "Reassessment due" : clarification ? "Needs clarification" : understood ? "Recall confirmed" : "Awaiting care check";
-    return { ...person, understood, status };
-  });
+  const statuses = team.map(person => ({ ...person, status: participantRecallStatus(state, person.id) }));
 
   const teamList = <CareSection title={role === "clinician" ? "Family understanding" : "Care check understanding"}
     action={<Button variant="ghost" onClick={() => navigate("care-team")}>View team</Button>}>
@@ -40,7 +31,7 @@ export default function CareTeamHome({ navigate }: { navigate: Navigate }) {
       <div className="clinician-metrics">
         <Metric label="Active plans" value={plan ? 1 : 0} onClick={() => navigate("care-plan")} />
         <Metric label="Source conflicts" value={conflicts} onClick={() => navigate("care-plan")} />
-        <Metric label="Care checks aligned" value={`${statuses.filter((person) => person.understood).length}/${team.length}`} onClick={() => navigate("care-team")} />
+        <Metric label="Care checks aligned" value={`${statuses.filter((person) => person.status === "Recall confirmed").length}/${team.length}`} onClick={() => navigate("care-team")} />
       </div>
       <CareSection title="Discharge care plan" action={<PlanStatus plan={plan} emptyLabel="Draft" />}>
         <CareRow icon={FileText} title={plan ? "Verified instructions" : "Care plan verification"}

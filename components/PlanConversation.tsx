@@ -27,15 +27,21 @@ function instructionLanguage(item: CareItem, language: Language) {
   return item.translations?.[language] ? language : transcriptLanguage(item.instruction, "en");
 }
 
-function wording(item: CareItem, language: Language, simple: boolean) {
-  if (item.translations?.[language]) return item.translations[language];
-  if (simple && item.kind === "appointment" && item.date) {
-    return [item.title, formatCareDate(item.date), item.timing, item.instruction].filter(Boolean).join(" · ");
+function wording(item: CareItem, language: Language) {
+  return item.translations?.[language] ?? item.instruction;
+}
+
+function simpleCues(item: CareItem, language: Language) {
+  const text = patientCopy[language];
+  if (item.kind === "medication" && item.schedule) {
+    const { dayparts, meal, pillCount } = item.schedule;
+    const mealCue = meal === "after-food" ? text.afterFood : meal === "before-food" ? text.beforeFood : meal === "with-food" ? text.withFood : undefined;
+    const amount = pillCount === 1 ? text.tabletSingular : pillCount ? `${pillCount} ${text.tabletPlural}` : undefined;
+    return [item.title, item.dosage, amount, ...(dayparts ?? []).map(part => text[part]), mealCue].filter(Boolean).join(". ");
   }
-  if (simple && item.kind === "medication" && item.dosage && item.timing) {
-    return [item.title, item.dosage, item.timing, item.instruction].join(" · ");
-  }
-  return item.instruction;
+  if (item.kind === "medication" && language === "en") return [item.title, item.dosage, item.timing].filter(Boolean).join(". ");
+  if (item.kind === "appointment" && item.date && language === "en") return [formatCareDate(item.date), item.timing].filter(Boolean).join(". ");
+  return "";
 }
 
 export default function PlanConversation({ topic, itemId, voiceIntent, openPlan, openCheck }: {
@@ -64,9 +70,7 @@ export default function PlanConversation({ topic, itemId, voiceIntent, openPlan,
   const matched = conversationItems(plan, { ...selected, question: confirmedQuestion });
   const needsTranslation = language !== "en" && matched.some((item) => instructionLanguage(item, language) !== language);
   const title = selected.topic === "medication" ? text.medicines : selected.topic === "appointment" ? text.appointment : matched[0]?.title;
-  const answer = matched.length > 0
-    ? matched.map((item) => wording(item, language, simple)).join(" ")
-    : !plan ? text.waiting : confirmedQuestion ? text.noAnswer : text.noTopic;
+  const answer = !plan ? text.waiting : confirmedQuestion ? text.noAnswer : text.noTopic;
 
   useEffect(() => () => stopSpeech(), []);
   useEffect(() => { if (stage === "confirm" && !usesFlow) confirmation.current?.focus(); }, [stage, usesFlow]);
@@ -82,7 +86,10 @@ export default function PlanConversation({ topic, itemId, voiceIntent, openPlan,
     if (!items.length) play(answer);
     else {
       const needsTranslation = language !== "en" && items.some((item) => instructionLanguage(item, language) !== language);
-      const instructions = items.map((item) => wording(item, language, simplified)).join(" ");
+      const instructions = items.map((item) => {
+        const cues = simplified ? simpleCues(item, language) : "";
+        return cues ? `${cues}. ${wording(item, language)}` : wording(item, language);
+      }).join(" ");
       play(needsTranslation ? `${text.originalWording} ${instructions}` : instructions);
     }
   }
@@ -161,7 +168,7 @@ export default function PlanConversation({ topic, itemId, voiceIntent, openPlan,
           <form onSubmit={(event) => { event.preventDefault(); review(question); }}>
             <DictationField id="patient-question" label={text.typeQuestion} value={question} onChange={setQuestion}
               onTranscript={review} voiceFirst={{ textAction: text.useText, micOff: text.micOff, startRequested: voiceIntent }} />
-            {question.trim() && <Button type="submit" className="mt-3">{text.reviewQuestion}</Button>}
+            {!usesFlow && question.trim() && <Button type="submit" className="mt-3">{text.reviewQuestion}</Button>}
           </form>
           <div className="care-actions justify-center">
             <Button variant="outline" onClick={() => chooseTopic("medication")}><Pill aria-hidden="true" />{text.medicines}</Button>
@@ -191,15 +198,16 @@ export default function PlanConversation({ topic, itemId, voiceIntent, openPlan,
             ? <>
               {needsTranslation && <p className="care-detail">{text.originalWording}</p>}
               <ul className="conversation-instructions">{matched.map((item) => <li key={item.id} lang={instructionLanguage(item, language) === "hinglish" ? "hi-Latn" : instructionLanguage(item, language)}>
-                <div>{wording(item, language, simple)}</div>
-                <ScheduleCues item={item} language={language} />
+                {simple && simpleCues(item, language) && <p className="font-semibold" lang={language === "hinglish" ? "hi-Latn" : language}>{simpleCues(item, language)}</p>}
+                <div>{wording(item, language)}</div>
+                {!simple && <ScheduleCues item={item} language={language} />}
               </li>)}</ul>
             </>
             : <p className="conversation-answer">{answer}</p>}
           {plan && matched.length > 0 && <p className="care-detail">{text.verified} · v{plan.version}</p>}
           <div className="care-actions justify-center">
             <Button variant="outline" onClick={() => playItems(matched, simple)}><Volume2 aria-hidden="true" />{copy.repeat}</Button>
-            {matched.length > 0 && <Button variant="outline" onClick={() => { setSimple(true); playItems(matched, true); }}>{text.simpler}</Button>}
+            {!simple && matched.some(item => simpleCues(item, language)) && <Button variant="outline" onClick={() => { setSimple(true); playItems(matched, true); }}>{text.simpler}</Button>}
             {!plan && <Button variant="ghost" onClick={openPlan}>{text.viewPlan}</Button>}
             {confirmedQuestion && !matched.length && !sent && <Button variant="outline" disabled={pilot?.pending} onClick={async () => {
               const sent = await addEscalation({ participantId: role, question: confirmedQuestion, context: plan ? `Care conversation · verified v${plan.version}` : "Care conversation · awaiting verified plan" });

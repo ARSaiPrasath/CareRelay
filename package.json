@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "node scripts/prepare-ocr.mjs && next dev",
-    "build": "node scripts/prepare-ocr.mjs && next build",
+    "build": "node scripts/prepare-ocr.mjs && next build --webpack",
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test:pilot-db": "node --test tests/pilot-db.test.mjs",

@@ -19,9 +19,10 @@ const headingKinds: Record<string, CareItem['kind']> = {
 };
 
 const dosePattern = /\b\d+(?:\.\d+)?\s*(?:mg|mcg|g|mL|tablets?|capsules?|puffs?|drops?|units?)\b/i;
-const timingPattern = /\b(?:(?:once|twice|three times) (?:a day|daily)|every (?:\d+ )?(?:hours?|days?|mornings?|evenings?)|(?:in the |each |every |this )?(?:morning|afternoon|evening)(?: and (?:morning|afternoon|evening|night))?|(?:at )?(?:bedtime|night)|(?:before|with|after) (?:breakfast|lunch|dinner|food|meals)|\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)|\d{1,2}:\d{2})\b/i;
+const timingPattern = /\b(?:(?:once|twice|three times) (?:a day|daily)|every (?:\d+ )?(?:hours?|days?|mornings?|evenings?)|(?:in the |each |every |this )?(?:morning|afternoon|evening)(?: and (?:in the |at )?(?:morning|afternoon|evening|night))?|(?:at )?(?:bedtime|night)|(?:before|with|after) (?:breakfast|lunch|dinner|food|meals)|\d{1,2}(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)|\d{1,2}:\d{2})\b/gi;
 const medicationPattern = /^(?:please\s+)?(?:take|give|continue|start|resume)\s+(?:the\s+)?(.+?)\s+(?=\d+(?:\.\d+)?\s*(?:mg|mcg|g|mL|tablets?|capsules?|puffs?|drops?|units?)\b)/i;
 const medicationLabelPattern = /^(.+?)(?=\s+\d+(?:\.\d+)?\s*(?:mg|mcg|g|mL|tablets?|capsules?|puffs?|drops?|units?)\b|\s*[,;|]|\s*\s[-–—]\s|$)/i;
+const medicationCountPrefix = /^(?:(?:\d+(?:[./]\d+)?|one|two|three|four|half(?: an?)?|an?)\s+(?:tablets?|capsules?|puffs?|drops?|units?)\s+(?:of\s+)?|(?:one|two|three|four|half(?: an?)?)(?:\s+|$))/i;
 const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const transcriptPrefix = /^(?:(\d{1,2}:\d{2}(?::\d{2})?)\s+)?(?:(clinician|doctor|provider|nurse|patient|caregiver)\s*:\s*)?/i;
 const isFamilyStatement = (prefix: RegExpMatchArray | null) => ['patient', 'caregiver'].includes(prefix?.[2]?.toLowerCase() ?? '');
@@ -59,7 +60,8 @@ function conventionalKind(instruction: string): CareItem['kind'] | undefined {
 
 function titleFrom(kind: CareItem['kind'], instruction: string) {
   if (kind === 'medication') {
-    return (instruction.match(medicationPattern)?.[1] ?? instruction.match(medicationLabelPattern)?.[1] ?? '').trim();
+    const title = instruction.match(medicationPattern)?.[1] ?? instruction.match(medicationLabelPattern)?.[1] ?? '';
+    return title.replace(medicationCountPrefix, '').replace(/^(?:an?|the)\s+/i, '').trim();
   }
   if (kind === 'appointment') {
     if (/\bfollow[- ]?up\b/i.test(instruction)) return 'Follow-up appointment';
@@ -93,8 +95,9 @@ function makeCandidate(kind: CareItem['kind'], instruction: string, source: Sour
   };
   if (kind === 'medication') candidate.dosage = instruction.match(dosePattern)?.[0];
   if (kind === 'medication' || kind === 'appointment') {
-    const timing = instruction.match(timingPattern)?.[0];
-    candidate.timing = timing && titleCaseFirst(timing.replace(/^in the /i, ''));
+    const timings = instruction.match(timingPattern) ?? [];
+    const timing = kind === 'medication' ? timings.join(', ') : timings[0];
+    candidate.timing = timing ? titleCaseFirst(timing.replace(/^in the /i, '').replace(/ and (?:in the |at )/gi, ' and ')) : undefined;
   }
   if (kind === 'appointment') candidate.date = explicitDate(instruction);
   if (kind === 'warning') {

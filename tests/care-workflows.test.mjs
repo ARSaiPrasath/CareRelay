@@ -46,8 +46,18 @@ test("supported Tamil/English questions filter structured schedules and decline 
   assert.deepEqual(ask("after food medicines"), ["demo-amoxicillin", "demo-metformin"]);
   assert.deepEqual(ask("மெட்ஃபார்மின் எப்போது?"), ["demo-metformin"]);
   assert.deepEqual(ask("next appointment"), ["demo-appointment"]);
+  assert.deepEqual(ask("When is my morning appointment?"), ["demo-appointment"]);
+  assert.deepEqual(ask("அடுத்த மறுபரிசோதனை காலையா?"), ["demo-appointment"]);
+  assert.deepEqual(ask("सुबह की दवा कब लेनी है?"), ["demo-amoxicillin", "demo-metformin"]);
+  assert.deepEqual(ask("What precautions should I follow in the morning?"), ["demo-rest"]);
+  assert.deepEqual(ask("Can I drive tonight?"), []);
   assert.deepEqual(ask("I missed amoxicillin, should I double it tonight?"), []);
   assert.deepEqual(ask("மருந்தை நிறுத்தலாமா?"), []);
+  assert.deepEqual(ask("सुबह की दवा भूल गया, क्या करूँ?"), []);
+  assert.deepEqual(conversationItems({ ...plan, status: "draft" }, { topic: "medication" }), []);
+
+  const importedPlan = { ...plan, items: plan.items.map(item => ({ ...item, schedule: undefined })) };
+  assert.deepEqual(conversationItems(importedPlan, { question: "What medicine after food at night?" }).map(item => item.id), ["demo-amoxicillin"]);
 });
 
 test("warning detection respects English and Tamil negation while preserving positive reports", () => {
@@ -72,6 +82,24 @@ test("teach-back catches wrong dose and meal timing in Tamil and English", () =>
   const appointment = { ...items.find(item => item.kind === "appointment"), date: "2026-12-05", instruction: "Attend on 2026-12-05 at 10:00 AM." };
   assert.equal(assessResponse(appointment, "December 5 2026 at 10 AM", "en").status, "understood");
   assert.equal(assessResponse(appointment, "2026-12-05 காலை 10 மணி", "ta").status, "understood");
+});
+
+test("teach-back rejects contradictory answers and keeps incomplete and uncertain answers distinct", () => {
+  const items = createDemoState().plan.items;
+  const medicine = items.find(item => item.id === "demo-amoxicillin");
+  const assess = (value, lang = "en") => assessResponse(medicine, value, lang).status;
+  assert.equal(assess("I won't take one Amoxicillin 500 mg tablet in the morning and at night after food."), "incorrect");
+  assert.equal(assess("Two Amoxicillin 500 mg tablets in the morning and at night after food."), "incorrect");
+  assert.equal(assess("One Amoxicillin 500 mg tablet in the morning and at night after food for 7 days."), "incorrect");
+  assert.equal(assess("One Amoxicillin 500 mg tablet in the morning and at night after food, every 6 hours."), "incorrect");
+  assert.equal(assess("One Amoxicillin 500 mg tablet in the morning and at night after food, or Metformin."), "incorrect");
+  assert.equal(assess("Amoxicillin 500 mg in the morning and at night, after food."), "incomplete");
+  assert.equal(assess("சாப்பிட்ட பிறகு", "ta"), "incomplete");
+  assert.equal(assess("I took a walk today."), "incomplete");
+  assert.equal(assess("I'm not sure"), "uncertain");
+
+  const appointment = { ...items.find(item => item.kind === "appointment"), date: "2026-12-05", instruction: "Attend on 2026-12-05 at 10:00 AM." };
+  assert.equal(assessResponse(appointment, "I won't attend on December 5 at 10 AM.", "en").status, "incorrect");
 });
 
 test("publishing a changed schedule makes assessments stale and rejects old-version answers", () => {

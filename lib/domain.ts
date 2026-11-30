@@ -215,6 +215,17 @@ export function latestAssessment(assessments: Assessment[], participantId: Role,
   return assessments.find((entry) => entry.participantId === participantId && entry.itemId === itemId);
 }
 
+export function participantRecallStatus(state: CareState, participantId: Role): "Reassessment due" | "Needs clarification" | "Recall confirmed" | "Awaiting care check" {
+  const items = activePlan(state)?.items ?? [];
+  const results = items.map(item => latestAssessment(state.assessments, participantId, item.id));
+  if (results.some(result => result?.stale) || state.reminders.some(reminder =>
+    reminder.participantId === participantId && reminder.requiresReassessment && items.some(item => item.id === reminder.itemId) &&
+    !results.some(result => result?.itemId === reminder.itemId && !result.stale && result.status === "understood"),
+  )) return "Reassessment due";
+  if (results.some(result => result && result.status !== "understood")) return "Needs clarification";
+  return results.some(result => result?.status === "understood") ? "Recall confirmed" : "Awaiting care check";
+}
+
 export function formatCareDate(date?: string): string {
   if (!date) return "";
   const calendarDate = /^\d{4}-\d{2}-\d{2}$/.test(date) ? new Date(`${date}T12:00:00Z`) : new Date(date);

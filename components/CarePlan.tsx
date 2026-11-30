@@ -35,7 +35,7 @@ function ImportSource({ onClose, onImport }: {
   onClose: () => void;
   onImport: (source: SourceRef, items: CareItem[]) => Promise<boolean>;
 }) {
-  const { setSetting } = useCareRelay();
+  const { pilot, setSetting } = useCareRelay();
   const [kind, setKind] = useState<ImportKind>('discharge');
   const [consent, setConsent] = useState(false);
   const [cloudReady, setCloudReady] = useState(false);
@@ -127,7 +127,14 @@ function ImportSource({ onClose, onImport }: {
           <input ref={fileInput} className={styles.hidden} type="file" accept="application/pdf,image/*,text/*,.txt,.md,.csv,.vtt,.srt,.json" onChange={chooseFile} disabled={!consent || busy} />
           <button type="button" className="button secondary" onClick={() => fileInput.current?.click()} disabled={!consent || busy}><FileUp size={17} /> Choose file</button>
         </div>
-        {kind === 'transcript' && <p className={styles.notice}>Upload a transcript export or paste its text below.</p>}
+        {kind === 'transcript' && <>
+          <p className={styles.notice}>Upload a Wispr Notetaker transcript export or paste its text below.</p>
+          {!pilot && <button type="button" className="button secondary" disabled={!consent || busy || Boolean(text.trim() || label.trim())} onClick={() => {
+            setLabel('Wispr Notetaker demo (simulated)');
+            setText('Doctor: Take Amoxicillin 500 mg in the morning and at night, before food.');
+            setMessage('Loaded a fictional transcript. Review it before adding it to the draft.');
+          }}>Load simulated Notetaker transcript</button>}
+        </>}
         {image && <img className={styles.imagePreview} src={image} alt="Uploaded synthetic source for transcription" />}
         {message && <p className={styles.notice} role="status">{message}</p>}
         <label className={styles.field}>Source text<Textarea rows={6} value={text} onChange={event => setText(event.target.value)} maxLength={SOURCE_TEXT_LIMIT} disabled={!consent || busy} placeholder={'Paste instructions here. One instruction per line helps extraction.\nMedication: [name], [dosage], [timing]'} /></label>
@@ -166,6 +173,10 @@ function EditItem({ item, issues, onSave, onClose, onDelete }: {
 
   const missing = missingFields(form);
   const requiresCriticalConfirmation = form.kind === 'medication' || form.kind === 'appointment';
+  const criticalFields = form.kind === 'medication' ? (['title', 'dosage', 'timing'] as const) : (['date', 'timing'] as const);
+  const instructionNeedsUpdate = requiresCriticalConfirmation && item.kind === form.kind && Boolean(item.instruction.trim()) &&
+    criticalFields.some(key => (item[key]?.trim() ?? '') !== (form[key]?.trim() ?? '')) &&
+    item.instruction.trim() === form.instruction.trim();
   const changedTamilWording = Boolean(form.translations?.ta && form.translations.ta !== item.translations?.ta);
   const requiresConfirmation = changedTamilWording || requiresCriticalConfirmation || Boolean(item.review) || issues.length > 0;
 
@@ -216,24 +227,6 @@ function EditItem({ item, issues, onSave, onClose, onDelete }: {
     }
   }
 
-  function updateCritical(field: 'dose' | 'timing' | 'date', value: string) {
-    const key = field === 'dose' ? 'dosage' : field;
-    const previous = form[key];
-    const humanDate = field === 'date' && previous && Number.isFinite(new Date(`${previous}T00:00:00Z`).valueOf())
-      ? new Intl.DateTimeFormat('en-US', { dateStyle: 'long', timeZone: 'UTC' }).format(new Date(`${previous}T00:00:00Z`)) : undefined;
-    const old = [previous, humanDate].find(text => text && form.instruction.toLowerCase().includes(text.toLowerCase()));
-    let index = old ? form.instruction.toLowerCase().indexOf(old.toLowerCase()) : -1;
-    const replacement = old && previous && old !== previous && field === 'date' && value
-      ? new Intl.DateTimeFormat('en-US', { dateStyle: 'long', timeZone: 'UTC' }).format(new Date(`${value}T00:00:00Z`)) : value;
-    const end = index + (old?.length ?? 0);
-    if (field === 'timing' && index > 0 && /^(?:at|after|before|with|every|once|twice|in the)\b/i.test(replacement)) {
-      const qualifier = form.instruction.slice(0, index).match(/\b(?:in the|at|with|before|after)\s+$/i)?.[0];
-      if (qualifier) index -= qualifier.length;
-    }
-    const instruction = old && index >= 0 && replacement ? `${form.instruction.slice(0, index)}${replacement}${form.instruction.slice(end)}` : form.instruction;
-    update({ [key]: value || undefined, instruction });
-  }
-
   function dictateInBrowser() {
     if (!state.settings.recordingConsent) return;
     if (listening) {
@@ -269,7 +262,7 @@ function EditItem({ item, issues, onSave, onClose, onDelete }: {
 
   function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (listening || translating || missing.length || (requiresConfirmation && !confirmed)) return;
+    if (listening || translating || missing.length || instructionNeedsUpdate || (requiresConfirmation && !confirmed)) return;
     const approved = { ...form, title: form.title.trim(), instruction: form.instruction.trim(), dosage: form.dosage?.trim(), timing: form.timing?.trim(), review: undefined };
     if (form.keywords !== item.keywords) approved.keywords = form.keywords?.map(phrase => phrase.trim()).filter(Boolean);
     if (Object.keys(approved).some(key => !['sourceRefs', 'review'].includes(key) && approved[key as keyof CareItem] !== item[key as keyof CareItem]) || !approved.sourceRefs.length) {
@@ -297,14 +290,15 @@ function EditItem({ item, issues, onSave, onClose, onDelete }: {
           <label className={styles.field}>Title<input value={form.title} required maxLength={180} onChange={event => update({ title: event.target.value })} /></label>
         </div>
         {form.kind === 'medication' && <div className={styles.formColumns}>
-          <label className={styles.field}>Dosage<input value={form.dosage ?? ''} required maxLength={120} onChange={event => updateCritical('dose', event.target.value)} /></label>
-          <label className={styles.field}>Timing<input value={form.timing ?? ''} required maxLength={120} onChange={event => updateCritical('timing', event.target.value)} /></label>
+          <label className={styles.field}>Dosage<input value={form.dosage ?? ''} required maxLength={120} onChange={event => update({ dosage: event.target.value || undefined })} /></label>
+          <label className={styles.field}>Timing<input value={form.timing ?? ''} required maxLength={120} onChange={event => update({ timing: event.target.value || undefined })} /></label>
         </div>}
         {form.kind === 'appointment' && <div className={styles.formColumns}>
-          <label className={styles.field}>Appointment date<input type="date" value={form.date ?? ''} required onChange={event => updateCritical('date', event.target.value)} /></label>
-          <label className={styles.field}>Appointment time<input value={form.timing ?? ''} maxLength={120} onChange={event => updateCritical('timing', event.target.value)} /></label>
+          <label className={styles.field}>Appointment date<input type="date" value={form.date ?? ''} required onChange={event => update({ date: event.target.value || undefined })} /></label>
+          <label className={styles.field}>Appointment time<input value={form.timing ?? ''} maxLength={120} onChange={event => update({ timing: event.target.value || undefined })} /></label>
         </div>}
-        <label className={styles.field}>Instruction for patients and caregivers<textarea ref={instructionField} value={form.instruction} required rows={3} maxLength={2500} onChange={event => update({ instruction: event.target.value })} /></label>
+        <label className={styles.field}>Instruction for patients and caregivers<textarea ref={instructionField} value={form.instruction} required rows={3} maxLength={2500} aria-describedby={instructionNeedsUpdate ? 'care-instruction-update' : undefined} onChange={event => update({ instruction: event.target.value })} /></label>
+        {instructionNeedsUpdate && <p id="care-instruction-update" className={styles.notice} role="status">Update the instruction text to reflect the changed details before confirming it.</p>}
         {form.kind === 'warning' && <label className={styles.field}>Phrases to match in recovery check-ins<input value={form.keywords?.join(', ') ?? ''} onChange={event => update({ keywords: event.target.value.split(/,\s*/) })} placeholder="Enter the exact warning phrases stated in the plan" /></label>}
         <div className={styles.actions}><button className="button secondary" type="button" onClick={() => setShowWispr(current => !current)} aria-expanded={showWispr}><Mic size={17} /> Voice correction</button></div>
         {showWispr && <div className={styles.connector}>
@@ -336,9 +330,9 @@ function EditItem({ item, issues, onSave, onClose, onDelete }: {
           }} /></label>)}
         </details>
         {missing.length > 0 && <p className={styles.notice}>Complete the missing {missing.join(', ')}.</p>}
-        {requiresConfirmation && <label className={styles.check}><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} disabled={missing.length > 0 || translating} /> {changedTamilWording ? 'I checked the Tamil wording and its details against the original instruction.' : requiresCriticalConfirmation ? 'I reviewed the instruction and confirmed its critical details against the source.' : 'I reviewed this wording against the source.'}</label>}
+        {requiresConfirmation && <label className={styles.check}><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} disabled={missing.length > 0 || translating || instructionNeedsUpdate} /> {changedTamilWording ? 'I checked the Tamil wording and its details against the original instruction.' : requiresCriticalConfirmation ? 'I reviewed the instruction and confirmed its critical details against the source.' : 'I reviewed this wording against the source.'}</label>}
         <div className={styles.actions}>
-          <button className="button primary" type="submit" disabled={listening || translating || missing.length > 0 || (requiresConfirmation && !confirmed)}><CheckCircle2 size={17} /> Save reviewed instruction</button>
+          <button className="button primary" type="submit" disabled={listening || translating || missing.length > 0 || instructionNeedsUpdate || (requiresConfirmation && !confirmed)}><CheckCircle2 size={17} /> Save reviewed instruction</button>
           <button type="button" className="button secondary" onClick={onClose}>Cancel</button>
           {onDelete && <button type="button" className={styles.deleteButton} onClick={() => confirmDelete ? onDelete() : setConfirmDelete(true)}>{confirmDelete ? 'Confirm removal' : 'Remove entry'}</button>}
         </div>

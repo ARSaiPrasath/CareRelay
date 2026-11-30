@@ -42,14 +42,14 @@ Run these **6 exact spoken test cases** on **both** candidates before finalizing
 * **Visual:** Focus on Lakshmi Amma's simplified Tamil screen (big VoiceOrb + ☀️/🌙 pictorial medicine cards).
 * **Action:** Tap VoiceOrb -> speak Tamil: *"ராத்திரி சாப்பிட்ட அப்புறம் எந்த மாத்திரை போடணும்?"*
   * **Subtitle:** `"Which tablet should I take after dinner tonight?"`
-* **App Response:** Speaks read-back confirmation (*"நான் கேட்டது..."*) -> tap ✅ (or say *"சரி"*) -> CareRelay speaks the verified Tamil instruction for **Amoxicillin 500 mg (1 tablet at night after food)** and highlights the 🌙🍽️ card.
+  * **App Response:** Speaks read-back confirmation (*"நான் கேட்டது..."*) -> tap ✅ (or say *"சரி"*) -> CareRelay speaks the approved Tamil Amoxicillin instruction and shows the morning, night and meal cues. **Explain simpler** reads the schedule cues before the full instruction.
 
 ### Scene 3 — Empathetic Tamil Teach-Back (`1:10 – 1:55`)
 * **Visual:** Tap **🩺 புரிந்ததை சரிபார்க்க (Check my understanding)**.
 * **Action (Wrong Attempt):** Amma says: *"Amoxicillin 500 mg சாப்பிடுவதற்கு முன்"* (`"Amoxicillin 500 mg before food"`).
 * **App Response:** CareRelay catches the **before-food vs. after-food** mismatch and gently explains in Tamil to take it **after food**.
-* **Action (Retry):** Amma retries with *"சாப்பிட்ட பிறகு"* (`"after food"`) -> green confirmation!
-* **Split-Screen Beat:** On the right, Karthik's Caregiver dashboard updates Amma's **Care Check** status to **Recall confirmed**.
+* **Action (Retry):** Amma says *"அமோக்சிசிலின் 500 மில்லிகிராம் ஒரு மாத்திரை காலை இரவு சாப்பிட்ட பிறகு"* (`"One Amoxicillin 500 mg tablet, morning and night after food"`) and confirms the read-back. CareRelay marks the instruction recalled.
+* **Split-Screen Beat:** Switch to Karthik's Caregiver dashboard in the same demo session and show Amma's updated **Care Check** status.
 
 ### Scene 4 — Red-Flag Symptom Check-In -> Caregiver Alert (`1:55 – 2:35`)
 * **Visual:** Tap **🚨 உடல்நிலை சரியில்லை (I'm not feeling well)**.

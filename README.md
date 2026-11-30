@@ -13,6 +13,8 @@ pnpm dev
 
 Open [CareRelay on localhost](http://localhost:3000). Run `pnpm typecheck` for TypeScript checks and `pnpm build` followed by `pnpm start` for the production server. Build and dev commands prepare the bundled OCR assets.
 
+For a submission review with Docker running, stop any local dev server on port 3000 and run `docker compose up --build`. Compose starts the production app in demo mode without API keys. If you already have a pilot `.env.local`, you can run the same demo directly in PowerShell with `$env:CARERELAY_MODE='demo'; pnpm dev`.
+
 ### Demo versus pilot mode
 
 `CARERELAY_MODE` chooses authentication and persistence, not a different UI version:
@@ -24,7 +26,7 @@ Open [CareRelay on localhost](http://localhost:3000). Run `pnpm typecheck` for T
 
 Both render the same `Workspace` and role-specific components. A patient gets the simplified patient navigation in either mode; clinicians and caregivers get their own screens. Clinician code is retained, and the demo presenter menu can still select it. Demo state does not copy to the pilot database. Local demo changes synchronize only across tabs in the same browser profile and origin, not across devices. Restart the server after changing mode; Docker explicitly sets `demo`.
 
-Run `node --test tests/care-workflows.test.mjs` for fixture, schedule intent, Tamil/English warning-negation, teach-back, and stale-plan regression checks. Browser microphone and Tamil playback quality still require the actual presentation device and speaker; passing automated checks does not establish those capabilities.
+Run `node --test tests/*.test.mjs` for patient Q&A, teach-back, clinician approval, caregiver reconciliation, warning escalation, and embedded Postgres tests. Run the [voice rehearsal](docs/DEMO_SCRIPT_AND_GATE0.md) on the presentation device to check actual Tamil microphone recognition and playback.
 
 ## Supabase pilot on Vercel
 
@@ -64,6 +66,6 @@ Use **Wispr → Voice kit** for prompts that draft localized instructions with F
 
 - The browser demo opens with a fictional verified plan for Lakshmi Amma and caregivers Karthik and Meena. It persists in an isolated `care-relay/v2/demo` namespace, with role selection scoped to the tab. Reset demo replaces only that demo state; existing browser workspaces and Supabase pilot data are untouched. Same-origin tabs in the same browser profile share updates. Pilot workspaces start empty and use server persistence. The [shared data schema](schemas/care-relay.schema.json) describes the persisted records.
 - Source imports support text, text-based PDFs, and English image OCR in the browser. Review extracted text, citations, and amber review fields against the original. For scans or unreadable files, paste or dictate from the preview.
-- Import a Notetaker export through **Care plan → Import source → Consultation transcript**.
+- Import a Notetaker export through **Care plan → Import source → Consultation transcript**. In demo mode, **Load simulated Notetaker transcript** fills a fictional example that conflicts with the preloaded discharge plan. The simulation runs locally and uses no Wispr connection.
 - Browser speech recognition and playback depend on the device’s supported languages and voices. Wispr Flow uses system dictation into the focused field. Typed responses work without a microphone.
 - Copy `.env.example` to `.env.local` to configure optional server integrations. `WISPR_API_KEY` enables the Wispr voice route. `AI_GATEWAY_API_KEY` and `CARERELAY_EXTRACTION_MODEL` enable consented, source-grounded AI classification. The default extraction and teach-back checks work without keys. [Wispr REST API](https://api-docs.wisprflow.ai/rest_api_quickstart) · [Next.js environment variables](https://nextjs.org/docs/app/guides/environment-variables)

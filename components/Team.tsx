@@ -5,7 +5,7 @@ import {
   ArrowUpRight, AudioLines, BellRing, Check, CheckCircle2, ClipboardCheck, FileText, GitCompare,
   History, Link2, MessageCircle, Plus, ShieldCheck, TriangleAlert, UsersRound,
 } from "lucide-react";
-import { activePlan, findWarningSign, languageLabels, normalizeCareText, roleLabels, type AuditLog, type CareItem, type Role, type SourceRef } from "@/lib/domain";
+import { activePlan, findWarningSign, languageLabels, latestAssessment, normalizeCareText, participantRecallStatus, roleLabels, type AuditLog, type CareItem, type Role, type SourceRef } from "@/lib/domain";
 import { useCareRelay } from "@/lib/store";
 import { copyText, dictionaryPayload, downloadDictionary, planDictionary } from "@/lib/companion";
 import DictationField from "./DictationField";
@@ -22,7 +22,7 @@ export type TeamTab = (typeof tabs)[number];
 export default function Team({ navigate, initialTab = "Discrepancies", queueOnly = false }: {
   navigate: Navigate; initialTab?: TeamTab; queueOnly?: boolean;
 }) {
-  const { state, role, setRole, resolveDiscrepancy, createHandover, acknowledgeHandover, removeHandover, resolveEscalation, addEscalation, pilot } = useCareRelay();
+  const { state, role, setRole, createHandover, acknowledgeHandover, removeHandover, resolveEscalation, addEscalation, pilot } = useCareRelay();
   const [tab, setTab] = useState<TeamTab>(initialTab);
   const [inviteRole, setInviteRole] = useState<"patient" | "caregiver1" | "caregiver2">("caregiver1");
   const [inviteEmail, setInviteEmail] = useState("");
@@ -43,7 +43,8 @@ export default function Team({ navigate, initialTab = "Discrepancies", queueOnly
   const duties = plan?.items.filter((item) => item.kind === "duty") ?? [];
   const duty = duties.find((item) => item.id === dutyId) ?? duties[0];
   const language = state.participants.find((person) => person.id === role)?.language ?? "en";
-  const escalations = state.escalations.filter((entry) => role === "clinician" || entry.participantId === role);
+  const isCaregiver = role === "caregiver1" || role === "caregiver2";
+  const escalations = state.escalations.filter((entry) => role === "clinician" || entry.participantId === role || (isCaregiver && entry.urgent && entry.status === "open"));
   const openIssues = state.discrepancies.filter((entry) => entry.status === "open");
   const pendingHandover = state.handovers.filter((entry) => entry.status === "pending").length;
 
@@ -108,26 +109,19 @@ export default function Team({ navigate, initialTab = "Discrepancies", queueOnly
 
   return (
     <div className={queueOnly ? "team-view team-queue" : "team-view"}>
-      <PageHeading title={queueOnly ? (role === "clinician" ? "Clinician questions" : "My questions") : role === "clinician" ? "Shared understanding" : role === "patient" ? "Family care team" : "Care team"}
+      <PageHeading title={queueOnly ? (role === "clinician" ? "Clinician questions" : isCaregiver ? "Care alerts and questions" : "My questions") : role === "clinician" ? "Shared understanding" : role === "patient" ? "Family care team" : "Care team"}
         description={queueOnly ? "Review questions and follow up with the care team." : "See what needs clarification and coordinate responsibilities."} />
       {urgent && <EmergencyAlert warning={urgent} language={language} speed={state.settings.playbackSpeed} dismiss={() => setUrgent(undefined)} />}
       {!queueOnly && <Card className="gap-0">
         <div className="card-heading"><div><span className="section-icon violet"><UsersRound size={20} /></span><h2>Comprehension by participant</h2></div></div>
         <div className="participant-grid">
           {people.map((person, index) => {
-            const latestByItem = new Map<string, (typeof state.assessments)[number]>();
-            for (const assessment of state.assessments.filter((entry) => entry.participantId === person.id).sort((a, b) => b.createdAt.localeCompare(a.createdAt))) {
-              if (!latestByItem.has(assessment.itemId)) latestByItem.set(assessment.itemId, assessment);
-            }
-            const entries = [...latestByItem.values()];
-            const unread = entries.filter((entry) => entry.stale).length;
-            const review = unread > 0 || state.reminders.some((entry) => entry.participantId === person.id && entry.requiresReassessment &&
-              !entries.some((result) => result.itemId === entry.itemId && result.status === "understood" && !result.stale));
-            const participantIssues = openIssues.filter((entry) => entry.participantId === person.id).length;
-            const complete = entries.filter((entry) => !entry.stale && entry.status === "understood").length;
+            const entries = plan?.items.flatMap(item => latestAssessment(state.assessments, person.id, item.id) ?? []) ?? [];
+            const status = participantRecallStatus(state, person.id);
+            const tone = status === "Recall confirmed" ? "good" : status === "Awaiting care check" ? "neutral" : "warning";
             return <article className="participant-card" key={person.id}>
               <div className="person-row"><span className={`person-avatar tone-${index}`}>{person.name.split(" ").map((part) => part[0]).slice(0, 2).join("")}</span><div><strong>{person.name}</strong><small>{languageLabels[person.language]}</small></div></div>
-              <div className="participant-status"><span className={`badge ${review || participantIssues ? "warning" : complete ? "good" : "neutral"}`}>{review ? "Reassessment due" : participantIssues ? "Needs clarification" : complete ? "Recall confirmed" : "Awaiting teach-back"}</span>
+              <div className="participant-status"><span className={`badge ${tone}`}>{status}</span>
                 {(person.id === role || (role === "clinician" && !pilot)) && <Button type="button" variant="ghost" onClick={() => { setRole(person.id); navigate("teach-back"); }}>Care check <ArrowUpRight aria-hidden="true" /></Button>}</div>
               {entries.length > 0 && <details className="assessment-details"><summary>Review responses ({entries.length})</summary><ul>{entries.map((entry) => <li key={entry.id}><strong>{plan?.items.find((item) => item.id === entry.itemId)?.title ?? entry.itemId}</strong><small>{entry.stale ? "Reassessment due" : entry.status} · v{entry.version}</small><p>“{entry.response}”</p><p>{entry.feedback}</p></li>)}</ul></details>}
             </article>;
@@ -152,7 +146,6 @@ export default function Team({ navigate, initialTab = "Discrepancies", queueOnly
                     {person && (person.id === role || (role === "clinician" && !pilot)) && <button className="text-button" type="button" onClick={() => { setRole(person.id); navigate("teach-back", { itemId: entry.itemId }); }}>Reassess {person.name}</button>}
                     {entry.type === "source-conflict" && <button className="text-button" type="button" onClick={() => navigate("care-plan")}>Review care plan</button>}
                     {entry.type.startsWith("duty-") && <button className="text-button" type="button" onClick={() => setTab("Handovers")}>Review assignments</button>}
-                    {role === "clinician" && !entry.type.startsWith("duty-") && entry.type !== "source-conflict" && <button className="text-button" type="button" onClick={() => resolveDiscrepancy(entry.id)}>Mark reviewed</button>}
                   </div>}
                 </div>
                 <span className={`badge ${entry.status === "open" ? "warning" : "good"}`}>{entry.status === "open" ? "Open" : "Resolved"}</span>
